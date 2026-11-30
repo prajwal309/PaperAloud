@@ -31,7 +31,7 @@ function stripMarkup(title: string): string {
 
 export function normalizeSectionHeading(title: string): string {
   return stripMarkup(title)
-    .replace(/^\s*(?:(?:\d+(?:\.\d+)*\.?)|(?:[IVXLCDM]+[.)]))\s*/i, "")
+    .replace(/^\s*(?:(?:\d+(?:\.\d+)*\.?)|(?:[IVXLCDM]+(?:[.)]|\s+)))\s*/i, "")
     .replace(/[:.]+\s*$/, "")
     .trim();
 }
@@ -56,7 +56,7 @@ function romanToArabic(value: string): number | undefined {
 
 export function spokenSectionHeading(title: string, kind: SectionKind): string {
   const cleaned = stripMarkup(title);
-  const numbered = cleaned.match(/^\s*(\d+(?:\.\d+)*\.?|[IVXLCDM]+[.)])\s*(.*?)\s*$/i);
+  const numbered = cleaned.match(/^\s*(\d+(?:\.\d+)*\.?|[IVXLCDM]+(?:[.)]|(?=\s)))\s*(.*?)\s*$/i);
   const body = numbered ? numbered[2] : cleaned;
   const meaningfulBody = body.replace(/[:.]+\s*$/, "").trim();
   const fallback = CANONICAL_HEADINGS[kind] ?? "Section";

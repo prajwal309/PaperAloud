@@ -106,6 +106,7 @@ describe("conclusion narration extraction", () => {
     "Discussion and Conclusions",
     "Concluding Remarks",
     "IV. Concluding Remarks",
+    "VII Conclusion",
   ])("recognizes the heading %s", (title) => {
     const document = documentFixture();
     document.sections = [{
