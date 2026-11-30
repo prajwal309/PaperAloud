@@ -11,6 +11,7 @@ import type { timeline } from "@/lib/speech/buffering";
 import { AuthorList } from "./author-list";
 
 export type PlayerView = {
+  documentId: string;
   title: string;
   authors: string[];
   mode: NarrationMode;

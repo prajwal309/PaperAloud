@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import katex from "katex";
 import Link from "next/link";
-import { ChevronDown, ChevronLeft, ExternalLink, Search, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, ExternalLink, Headphones, Search, Trash2 } from "lucide-react";
 import type { Publication } from "@/lib/research";
 import type { ScientificDocument } from "@/lib/document-schema";
 import { cacheDocument, removeCachedDocument, getUploadedPdf, removeUploadedPdf } from "@/lib/document-cache";
@@ -11,8 +11,10 @@ import { extractPdfDocument } from "@/lib/pdf-extractor";
 import { NarrationPreparation } from "./narration-preparation";
 import { loadPublication } from "@/lib/load-publication";
 import { useSpeechPlayer } from "./speech-player";
-import type { NarrationMode } from "@/lib/summarization/types";
-import { estimateFullNarrationSeconds, formatDurationEstimate } from "@/lib/summarization/duration";
+import { prepareNarrationInWorker } from "@/lib/narration/client";
+import { getCachedSummary, summaryCacheKey } from "@/lib/summarization/cache";
+import { cacheDuration, getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/summarization/duration-cache";
+import { estimateNarrationSeconds, formatDurationEstimate } from "@/lib/summarization/duration";
 
 type Props = {
   publication: Publication;
@@ -20,6 +22,7 @@ type Props = {
 };
 
 export function ReadingWorkspace({ publication, uploadId }: Props) {
+  useSyncExternalStore(subscribeToDurationChanges, getDurationRevision, () => 0);
   const [document, setDocument] = useState<ScientificDocument | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -27,11 +30,7 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
   const [query, setQuery] = useState("");
   const [fontSize, setFontSize] = useState(17);
   const [tocOpen, setTocOpen] = useState(true);
-  const [narrationSelection, setNarrationSelection] = useState<{ documentId: string; mode: NarrationMode }>({
-    documentId: "",
-    mode: "full",
-  });
-  const narrationMode = narrationSelection.documentId === document?.id ? narrationSelection.mode : "full";
+  const [durationError, setDurationError] = useState<{ documentId: string; message: string } | null>(null);
   const { listenDocument, preloadSpeech, player } = useSpeechPlayer();
 
   useEffect(() => {
@@ -79,6 +78,47 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
     };
   }, [publication, preloadSpeech, uploadId]);
 
+  useEffect(() => {
+    if (!document) return;
+    const controller = new AbortController();
+
+    void prepareNarrationInWorker(document, controller.signal).then((prepared) => {
+      if (controller.signal.aborted) return;
+      const duration = { seconds: estimateNarrationSeconds(prepared), estimated: true };
+      cacheDuration(document.id, "full", duration);
+    }).catch((caught: unknown) => {
+      if (!controller.signal.aborted) {
+        setDurationError({
+          documentId: document.id,
+          message: caught instanceof Error ? caught.message : "The full-paper duration could not be estimated.",
+        });
+      }
+    });
+
+    void prepareNarrationInWorker(document, controller.signal, true).then((prepared) => {
+      if (controller.signal.aborted) return;
+      const summary = getCachedSummary(summaryCacheKey(prepared));
+      if (!summary) return;
+      const duration = { seconds: estimateNarrationSeconds(summary), estimated: true };
+      cacheDuration(document.id, "summary", duration);
+    }).catch((caught: unknown) => {
+      if (!controller.signal.aborted) {
+        setDurationError({
+          documentId: document.id,
+          message: caught instanceof Error ? caught.message : "The summary duration could not be estimated.",
+        });
+      }
+    });
+
+    return () => controller.abort();
+  }, [document]);
+
+  useEffect(() => {
+    if (!document || player.documentId !== document.id || !player.timing) return;
+    const duration = { seconds: player.timing.total, estimated: player.timing.estimated };
+    cacheDuration(document.id, player.mode, duration);
+  }, [document, player.documentId, player.mode, player.timing]);
+
   const searchableSections = useMemo(() => document?.sections ?? [], [document]);
   const visibleSections = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -90,6 +130,8 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
       ),
     })).filter((section) => section.title.toLowerCase().includes(normalized) || section.paragraphs.length > 0);
   }, [query, searchableSections]);
+  const fullDuration = document ? getCachedDuration(document.id, "full") : undefined;
+  const summaryDuration = document ? getCachedDuration(document.id, "summary") : undefined;
 
   const removeCache = async () => {
     if (!uploadId) await removeCachedDocument(publication.id);
@@ -126,53 +168,26 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
       {speechWarning && <p className="mt-4 text-sm text-[var(--muted)]" role="status">{speechWarning}</p>}
 
       {document && (<>
-        <fieldset className="mt-5 max-w-3xl">
-          <legend className="eyebrow mb-2">Choose a narration</legend>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex cursor-pointer items-start gap-3 border border-[var(--line)] bg-[var(--surface)] p-4 has-[:checked]:border-[var(--burgundy)]">
-              <input
-                type="radio"
-                name="narration-mode"
-                value="full"
-                checked={narrationMode === "full"}
-                onChange={() => setNarrationSelection({ documentId: document.id, mode: "full" })}
-                className="mt-1 accent-[var(--burgundy)]"
-              />
-              <span>
-                <span className="block text-sm font-medium">Full Narration</span>
-                <span className="mt-1 block text-xs text-[var(--muted)]">
-                  Complete paper · {formatDurationEstimate(estimateFullNarrationSeconds(document))}
-                </span>
-              </span>
-            </label>
-            <label className="flex cursor-pointer items-start gap-3 border border-[var(--line)] bg-[var(--surface)] p-4 has-[:checked]:border-[var(--burgundy)]">
-              <input
-                type="radio"
-                name="narration-mode"
-                value="summary"
-                checked={narrationMode === "summary"}
-                onChange={() => setNarrationSelection({ documentId: document.id, mode: "summary" })}
-                className="mt-1 accent-[var(--burgundy)]"
-              />
-              <span>
-                <span className="block text-sm font-medium">Research Summary</span>
-                <span className="mt-1 block text-xs text-[var(--muted)]">
-                  {player.mode === "summary" && player.summaryReady && player.title === document.metadata.title && player.timing
-                    ? formatDurationEstimate(player.timing.total)
-                    : "~3–5 min"} · AI-generated
-                </span>
-              </span>
-            </label>
-          </div>
-          {narrationMode === "summary" && (
-            <p className="mt-3 text-xs leading-5 text-[var(--muted)]">
-              Generated locally from the accessible paper text. First use downloads about 165 MiB to this device; the model is cached for later use. Verify important claims and values against the source.
-            </p>
-          )}
-        </fieldset>
-        <button className="primary-button mt-4" onClick={() => listenDocument(document, narrationMode)}>
-          Listen to {narrationMode === "full" ? "full narration" : "research summary"}
-        </button>
+        <div className="mt-5 grid max-w-3xl gap-3 sm:grid-cols-2">
+          <button
+            className="primary-button min-h-12 gap-2"
+            onClick={() => listenDocument(document, "full")}
+          >
+            <Headphones size={17} />
+            <span>Full Paper · {fullDuration ? formatDurationEstimate(fullDuration.seconds, fullDuration.estimated) : "Estimating…"}</span>
+          </button>
+          <button
+            className="secondary-button min-h-12 gap-2"
+            onClick={() => listenDocument(document, "summary")}
+          >
+            <Headphones size={17} />
+            <span>Summary · {summaryDuration ? formatDurationEstimate(summaryDuration.seconds, summaryDuration.estimated) : "Duration unavailable"} <span className="font-normal">· AI-generated</span></span>
+          </button>
+        </div>
+        <p className="mt-3 max-w-3xl text-xs leading-5 text-[var(--muted)]">
+          The summary is generated on this device from accessible full-text content. Verify important claims, values, and caveats against the source.
+        </p>
+        {durationError?.documentId === document.id && <p className="mt-2 text-xs text-[var(--muted)]" role="status">{durationError.message}</p>}
         <div className="mt-6 grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)_190px]">
           <aside>
             <button className="flex w-full items-center justify-between border-b border-[var(--line)] py-3 text-sm font-medium" onClick={() => setTocOpen((open) => !open)}>

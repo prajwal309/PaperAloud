@@ -115,12 +115,12 @@ describe("research-summary generation", () => {
       prompts.push(prompt);
       if (prompt.startsWith("Read this excerpt")) return "The paper reports a measured value of 42 units with uncertainty.";
       if (prompt.startsWith("Combine these evidence notes")) return "The method reports 42 units, with uncertainty; the authors interpret the result cautiously.";
-      if (prompt.includes("State the problem")) return "The study asks how the measured process changes.";
-      if (prompt.includes("Explain the scientific context")) return "The work addresses an open scientific question.";
-      if (prompt.includes("Describe the study design")) return "The authors analyze observations with a stated model.";
-      if (prompt.includes("Report the most important")) return "The measured value is 42 units, with uncertainty; the authors interpret it cautiously.";
-      if (prompt.includes("Describe limitations")) return "The authors note uncertainty in the measurement.";
-      if (prompt.includes("Explain the implications")) sectionsAvailableBeforeFinalCall = streamedSections.length;
+      if (prompt.includes("Open with what the paper is fundamentally about")) return "The paper studies the measured process and finds a 42-unit change.";
+      if (prompt.includes("Explain the scientific motivation")) return "The work addresses an open scientific question.";
+      if (prompt.includes("Describe how the authors investigated")) return "The authors analyze observations with a stated model.";
+      if (prompt.includes("Continue the narrative with the most important")) return "The measured value is 42 units, with uncertainty; the authors interpret it cautiously.";
+      if (prompt.includes("Explain what is new relative to prior work")) return "The authors note uncertainty in the measurement.";
+      if (prompt.includes("Conclude with the broader implications")) sectionsAvailableBeforeFinalCall = streamedSections.length;
       return "The result may inform future studies, within the authors' stated scope.";
     });
 
@@ -133,13 +133,14 @@ describe("research-summary generation", () => {
     );
 
     expect(result.narration.sections.map((section) => section.title)).toEqual([
-      "Research question",
-      "Background",
+      "Central idea",
+      "Motivation and research question",
       "Methodology",
-      "Key findings",
-      "Limitations",
-      "Implications",
+      "Major findings and interpretation",
+      "Novel contribution and limitations",
+      "Broader implications",
     ]);
+    expect(result.narration.sections.every((section) => section.speakHeading === false)).toBe(true);
     expect(result.wordCount).toBeGreaterThan(0);
     expect(result.narration.warnings[0]?.message).toContain("AI model");
     expect(prompts[0]).toContain("Section: Abstract");
@@ -148,6 +149,15 @@ describe("research-summary generation", () => {
     expect(progress.some((item) => item.stage === "writing-sections" && item.total === 6)).toBe(true);
     expect(streamedSections).toHaveLength(6);
     expect(sectionsAvailableBeforeFinalCall).toBe(5);
+  });
+
+  it("refuses to create a summary from an abstract alone", async () => {
+    const document = sourceDocument();
+    document.sections = [document.sections[0]];
+    const generator = vi.fn(async () => "This must not be generated.");
+    await expect(generateResearchSummary(document, generator))
+      .rejects.toThrow("abstract-only summary cannot be generated");
+    expect(generator).not.toHaveBeenCalled();
   });
 
   it("cancels between model calls rather than returning a partial summary", async () => {

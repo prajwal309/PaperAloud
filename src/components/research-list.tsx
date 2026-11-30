@@ -2,9 +2,11 @@
 
 import Link from "next/link";
 import { Bookmark, ChevronDown, ExternalLink, Headphones } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Publication, ResearchTopic } from "@/lib/research";
 import { useLibrary } from "@/lib/library";
+import { formatDurationEstimate } from "@/lib/summarization/duration";
+import { getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/summarization/duration-cache";
 import { AuthorList } from "./author-list";
 import { useSpeechPlayer } from "./speech-player";
 
@@ -18,6 +20,7 @@ const filters: ResearchTopic[] = [
 ];
 
 export function ResearchList({ papers }: { papers: Publication[] }) {
+  useSyncExternalStore(subscribeToDurationChanges, getDurationRevision, () => 0);
   const [topic, setTopic] = useState<ResearchTopic>("All Papers");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(20);
@@ -63,6 +66,8 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
       {visible.slice(0, limit).map((paper) => {
         const isSaved = saved.some((item) => item.id === paper.id);
         const isExpanded = expanded === paper.id;
+        const fullDuration = getCachedDuration(paper.id, "full");
+        const summaryDuration = getCachedDuration(paper.id, "summary");
         return (
           <article className="paper-row" key={paper.id}>
             <div className="grid grid-cols-[minmax(0,1fr)_38px] gap-4 md:grid-cols-[112px_minmax(0,1fr)_38px]">
@@ -84,11 +89,16 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
                 {isExpanded && (
                   <p className="mt-4 max-w-3xl text-sm leading-7 text-[var(--ink)]">{paper.abstract}</p>
                 )}
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button className="primary-button min-h-10 gap-2" onClick={() => listenPaper(paper, "full")}>
+                    <Headphones size={15} /> Full Paper{fullDuration ? ` · ${formatDurationEstimate(fullDuration.seconds, fullDuration.estimated)}` : ""}
+                  </button>
+                  <button className="secondary-button min-h-10 gap-2" onClick={() => listenPaper(paper, "summary")}>
+                    <Headphones size={15} /> Summary{summaryDuration ? ` · ${formatDurationEstimate(summaryDuration.seconds, summaryDuration.estimated)}` : ""}
+                  </button>
+                </div>
                 <div className="mt-3 flex flex-wrap items-center gap-5 text-xs text-[var(--muted)]">
                   <span>arXiv:{paper.arxivId}</span>
-                  <button className="inline-flex items-center gap-1 text-[var(--burgundy)]" onClick={() => listenPaper(paper)}>
-                    <Headphones size={14} /> Listen
-                  </button>
                   <button
                     className="inline-flex items-center gap-1 border-0 bg-transparent p-0 text-[var(--muted)]"
                     onClick={() => setExpanded(isExpanded ? null : paper.id)}

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScientificDocument } from "../document-schema";
 import { normalizeScientificText } from "./normalize";
-import { classifySection, prepareNarration } from "./prepare";
+import { classifySection, hasAccessibleFullText, prepareNarration } from "./prepare";
 
 const options = {
   includeReferences: false,
@@ -154,6 +154,15 @@ describe("document preparation", () => {
     expect(segments.find((segment) => segment.sourceId === "p1")?.originalText).toContain("[1]");
     expect(segments.find((segment) => segment.sourceId === "p1")?.narrationText).not.toContain("[1]");
     expect(result.warnings[0]?.code).toBe("reading-order");
+  });
+
+  it("distinguishes accessible full text from an abstract-only extraction", () => {
+    const abstractOnly = documentFixture();
+    abstractOnly.sections = [];
+    const preparedAbstract = prepareNarration(abstractOnly, options);
+    expect(preparedAbstract.sections.every((section) => section.kind === "abstract")).toBe(true);
+    expect(hasAccessibleFullText(preparedAbstract)).toBe(false);
+    expect(hasAccessibleFullText(prepareNarration(documentFixture(), options))).toBe(true);
   });
 
   it("includes optional content without duplicating references or captions", () => {

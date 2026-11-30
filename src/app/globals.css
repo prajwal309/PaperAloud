@@ -140,15 +140,6 @@ select:focus-visible { outline: 2px solid var(--champagne); outline-offset: 3px;
   line-height: 20px;
   color: var(--muted);
 }
-.author-list-measure {
-  position: fixed;
-  top: 0;
-  left: -10000px;
-  visibility: hidden;
-  width: max-content;
-  white-space: nowrap;
-  pointer-events: none;
-}
 .author-list-text {
   display: block;
   max-width: 100%;
@@ -193,6 +184,19 @@ main a:hover { color: var(--deep-burgundy); }
   background: var(--deep-burgundy);
   color: var(--white);
 }
+.secondary-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  border: 1px solid var(--burgundy);
+  background: transparent;
+  color: var(--burgundy);
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.secondary-button:hover { background: rgb(112 44 62 / 6%); color: var(--deep-burgundy); }
 
 .audio-player-dock {
   position: fixed;

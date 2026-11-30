@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bufferedRanges, bufferTarget, chapterInfo, locateTime, timeline } from "./buffering";
+import { bufferedRanges, bufferTarget, chapterInfo, locateTime, segmentDuration, timeline } from "./buffering";
 import type { SpeechSegment } from "./segments";
 
 const segments: SpeechSegment[] = ["one two", "three four five six"].map((text, index) => ({
@@ -19,6 +19,13 @@ describe("progressive playback timing", () => {
     expect(result.total).toBeCloseTo(4.6);
     expect(locateTime(result.lengths, 3.5)).toEqual({ index: 1, offset: 0.5 });
     expect(locateTime(result.lengths, 100)).toEqual({ index: 1, offset: result.lengths[1] });
+  });
+
+  it("includes sentence, paragraph, and section pauses in text-based estimates", () => {
+    const first = { ...segments[0], text: "First finding. Second finding.\n\nThird finding." };
+    const nextSection = { ...segments[1], sectionId: "next" };
+    expect(segmentDuration(first)).toBeCloseTo(2.92);
+    expect(timeline([segments[0], nextSection], new Map()).total).toBeCloseTo(3);
   });
 
   it("shows only segments actually buffered, at their timeline positions", () => {

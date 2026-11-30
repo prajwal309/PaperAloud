@@ -40,6 +40,7 @@ export type NarrationSection = {
   id: string;
   title: string;
   kind: SectionKind;
+  speakHeading?: boolean;
   segments: NarrationSegment[];
 };
 

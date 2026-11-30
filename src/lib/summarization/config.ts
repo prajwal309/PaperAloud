@@ -10,4 +10,4 @@ export const SUMMARY_PROVIDER: SummaryProviderConfig = {
   dtype: "q4",
 };
 
-export const SUMMARY_VERSION = "research-summary-v1";
+export const SUMMARY_VERSION = "research-summary-v2";

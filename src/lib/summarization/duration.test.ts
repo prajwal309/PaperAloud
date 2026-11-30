@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScientificDocument } from "../document-schema";
-import { estimateFullNarrationSeconds, formatDurationEstimate } from "./duration";
+import { prepareNarration } from "../narration/prepare";
+import { estimateNarrationSeconds, formatDurationEstimate } from "./duration";
 
 function documentFixture(): ScientificDocument {
   return {
@@ -32,8 +33,16 @@ function documentFixture(): ScientificDocument {
 }
 
 describe("narration duration estimates", () => {
-  it("estimates full narration from accessible paper text and skips references", () => {
-    expect(estimateFullNarrationSeconds(documentFixture())).toBe(102.8);
+  it("estimates duration from processed narration text and excludes references", () => {
+    const prepared = prepareNarration(documentFixture(), {
+      includeReferences: false,
+      includeAcknowledgments: false,
+      includeFigureCaptions: false,
+      includeTableCaptions: false,
+      includeTableRows: false,
+    });
+    expect(estimateNarrationSeconds(prepared)).toBeCloseTo(103.36);
     expect(formatDurationEstimate(102.8)).toBe("~2 min");
+    expect(formatDurationEstimate(120, false)).toBe("2 min");
   });
 });

@@ -242,6 +242,7 @@ export function prepareNarration(document: ScientificDocument, options: Narratio
       });
     }
   }
+
   const sourceText = paragraphs.map((paragraph) => paragraph.text).join("\n");
   const unplaced = document.mathExpressions
     .map((expression, index) => ({ id: `${document.id}-expression-${index + 1}`, text: expression.trim() }))
@@ -266,4 +267,18 @@ export function prepareNarration(document: ScientificDocument, options: Narratio
     });
   }
   return { documentId: document.id, sections, warnings };
+}
+
+export function hasAccessibleFullText(document: NarrationDocument): boolean {
+  const nonBodyKinds: SectionKind[] = [
+    "abstract",
+    "references",
+    "acknowledgments",
+    "figure-captions",
+    "table-captions",
+  ];
+  return document.sections.some((section) =>
+    !nonBodyKinds.includes(section.kind) &&
+    section.segments.some((segment) => segment.narrationText.trim().length > 0),
+  );
 }

@@ -41,4 +41,21 @@ describe("speech segments", () => {
     expect(segment.sectionTitle).toBe("Methods");
     expect(segment.text).toBe("Methods. We measured the samples.");
   });
+
+  it("can omit headings from narration while retaining section metadata", () => {
+    const doc: NarrationDocument = {
+      documentId: "paper",
+      warnings: [],
+      sections: [{
+        id: "results", title: "Results", kind: "results",
+        segments: [{
+          id: "p1", sourceId: "source1", sourceIds: ["source1"],
+          originalText: "The measured value was 42.", narrationText: "The measured value was 42.", warnings: [],
+        }],
+      }],
+    };
+    const [segment] = speechSegments(doc, 2400, { includeSectionHeadings: false });
+    expect(segment.text).toBe("The measured value was 42.");
+    expect(segment.sectionTitle).toBe("Results");
+  });
 });

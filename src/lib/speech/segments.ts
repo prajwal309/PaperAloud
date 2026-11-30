@@ -26,7 +26,11 @@ function spokenSectionTitle(kind: string, title: string): string {
   return title.replace(/^\s*(?:(?:\d+(?:\.\d+)*\.?)|(?:[IVX]+[.)]))\s*/i, "").trim();
 }
 
-export function speechSegments(document: NarrationDocument, limit = 2400): SpeechSegment[] {
+export function speechSegments(
+  document: NarrationDocument,
+  limit = 2400,
+  options: { includeSectionHeadings?: boolean } = {},
+): SpeechSegment[] {
   return document.sections.flatMap((section) => {
     const groups: typeof section.segments[] = [];
     let group: typeof section.segments = [];
@@ -44,7 +48,9 @@ export function speechSegments(document: NarrationDocument, limit = 2400): Speec
     }
     if (group.length) groups.push(group);
 
-    const title = spokenSectionTitle(section.kind, section.title);
+    const title = section.speakHeading === false || options.includeSectionHeadings === false
+      ? ""
+      : spokenSectionTitle(section.kind, section.title);
     return groups.map((items, index) => ({
       id: `${section.id}-${index + 1}`,
       sourceId: items[0].sourceId,

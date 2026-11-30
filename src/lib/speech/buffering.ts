@@ -1,15 +1,37 @@
 import type { SpeechSegment } from "./segments";
 
+const ESTIMATED_WORDS_PER_SECOND = 2.5;
+const SENTENCE_PAUSE_SECONDS = 0.12;
+const PARAGRAPH_PAUSE_SECONDS = 0.28;
+const SECTION_PAUSE_SECONDS = 0.4;
+
 export function bufferTarget(realTimeFactor: number): number {
   return Math.min(60, Math.max(30, 30 + 15 * realTimeFactor));
 }
 
 export function segmentDuration(segment: SpeechSegment, actual?: number): number {
-  return actual ?? Math.max(1, segment.text.trim().split(/\s+/).length / 2.5);
+  if (actual !== undefined) return actual;
+  const text = segment.text.trim();
+  const words = text.split(/\s+/).filter(Boolean).length;
+  const sentences = text.match(/[.!?](?:["'”’)]*)(?=\s|$)/g)?.length ?? 0;
+  const paragraphBreaks = text.match(/\n\s*\n/g)?.length ?? 0;
+  return Math.max(
+    1,
+    words / ESTIMATED_WORDS_PER_SECOND +
+      Math.max(0, sentences - 1) * SENTENCE_PAUSE_SECONDS +
+      paragraphBreaks * PARAGRAPH_PAUSE_SECONDS,
+  );
 }
 
 export function timeline(segments: SpeechSegment[], durations: ReadonlyMap<number, number>) {
-  const lengths = segments.map((segment, index) => segmentDuration(segment, durations.get(index)));
+  const lengths = segments.map((segment, index) => {
+    const actual = durations.get(index);
+    const sectionPause = actual === undefined && index > 0 &&
+      segment.sectionId !== segments[index - 1].sectionId
+      ? SECTION_PAUSE_SECONDS
+      : 0;
+    return segmentDuration(segment, actual) + sectionPause;
+  });
   return {
     lengths,
     total: lengths.reduce((sum, length) => sum + length, 0),

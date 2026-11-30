@@ -22,11 +22,11 @@ export type SummaryGenerator = (
 ) => Promise<string>;
 
 export type SummarySectionKey =
-  | "research-question"
-  | "background"
+  | "central-idea"
+  | "motivation-question"
   | "methodology"
-  | "key-findings"
-  | "limitations"
+  | "major-findings"
+  | "novelty-limitations"
   | "implications";
 
 export type SummarySection = {

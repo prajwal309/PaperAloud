@@ -1,5 +1,6 @@
 import { normalizeScientificText } from "../narration/normalize";
 import type { NarrationDocument, NarrationSection } from "../narration/types";
+import { hasAccessibleFullText } from "../narration/prepare";
 import type { ResearchSummary, SummaryGenerator, SummaryProgress, SummarySection } from "./types";
 
 const MAX_CHUNK_CHARS = 1_000;
@@ -10,34 +11,34 @@ const MAX_SECTION_TOKENS = 150;
 
 const SUMMARY_SECTIONS: readonly SummarySection[] = [
   {
-    id: "research-question",
-    title: "Research question",
-    prompt: "State the problem or research question the authors explicitly address.",
+    id: "central-idea",
+    title: "Central idea",
+    prompt: "Open with what the paper is fundamentally about and its most important finding. State the central scientific idea before giving background.",
   },
   {
-    id: "background",
-    title: "Background",
-    prompt: "Explain the scientific context and why the paper says this research matters.",
+    id: "motivation-question",
+    title: "Motivation and research question",
+    prompt: "Explain the scientific motivation and the specific problem or question the authors set out to address.",
   },
   {
     id: "methodology",
     title: "Methodology",
-    prompt: "Describe the study design, data, methods, and important assumptions.",
+    prompt: "Describe how the authors investigated the question, including study design, data, methods, and important assumptions.",
   },
   {
-    id: "key-findings",
-    title: "Key findings",
-    prompt: "Report the most important measured or derived findings, preserving values, units, uncertainty, and the distinction between results and interpretation.",
+    id: "major-findings",
+    title: "Major findings and interpretation",
+    prompt: "Continue the narrative with the most important measured or derived findings, preserving values, units, uncertainty, and the distinction between results and interpretation.",
   },
   {
-    id: "limitations",
-    title: "Limitations",
-    prompt: "Describe limitations, uncertainty, caveats, and scope explicitly discussed by the authors. Do not invent limitations.",
+    id: "novelty-limitations",
+    title: "Novel contribution and limitations",
+    prompt: "Explain what is new relative to prior work only when supported by the paper, then describe its stated limitations, uncertainty, and caveats. Do not invent either.",
   },
   {
     id: "implications",
-    title: "Implications",
-    prompt: "Explain the implications the authors support, without extending their claims.",
+    title: "Broader implications",
+    prompt: "Conclude with the broader implications the authors support, without extending their claims.",
   },
 ];
 
@@ -131,6 +132,10 @@ export async function generateResearchSummary(
   signal?: AbortSignal,
   onSection?: (section: NarrationSection) => void,
 ): Promise<ResearchSummary> {
+  if (!hasAccessibleFullText(source)) {
+    throw new Error("The accessible full text is unavailable; an abstract-only summary cannot be generated.");
+  }
+
   const chunks = summarySourceChunks(source);
   if (!chunks.length) throw new Error("No prepared paper text is available to summarize.");
 
@@ -172,9 +177,13 @@ export async function generateResearchSummary(
   for (let index = 0; index < SUMMARY_SECTIONS.length; index += 1) {
     const section = SUMMARY_SECTIONS[index];
     report(progress, { stage: "writing-sections", completed: index + 1, total: SUMMARY_SECTIONS.length });
+    const previousNarrative = sections
+      .flatMap((item) => item.segments)
+      .map((item) => item.narrationText)
+      .join("\n\n");
     const generated = await generateText(
       generator,
-      `Write a concise, scientifically rigorous research-summary section of about 75 to 110 words. ${section.prompt} Use only the evidence below. Preserve key quantitative details and qualifications. If the accessible text does not support a detail, say so plainly rather than guessing. Do not add a title or bullet list.\n\nEvidence:\n${evidenceText}`,
+      `Write the next concise, scientifically rigorous paragraph of a coherent spoken research summary, about 75 to 110 words. ${section.prompt} Use only the evidence below. Preserve key quantitative details and qualifications. If the accessible text does not support a detail, say so plainly rather than guessing. Do not repeat earlier information, add a heading, or use a bullet list.${previousNarrative ? `\n\nNarrative so far:\n${previousNarrative}` : ""}\n\nEvidence:\n${evidenceText}`,
       MAX_SECTION_TOKENS,
       signal,
     );
@@ -184,6 +193,7 @@ export async function generateResearchSummary(
       id: `${source.documentId}-summary-${section.id}`,
       title: section.title,
       kind: "other",
+      speakHeading: false,
       segments: [{
         id: `${source.documentId}-summary-${section.id}-segment`,
         sourceId: `${source.documentId}-summary-${section.id}`,
