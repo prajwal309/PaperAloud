@@ -1,0 +1,32 @@
+import { ResearchList } from "@/components/research-list";
+import { fetchPublications } from "@/lib/research";
+
+export const metadata = { title: "Discover" };
+
+export default async function DiscoverPage() {
+  let feed;
+  try {
+    feed = await fetchPublications(50);
+  } catch {
+    feed = null;
+  }
+  if (!feed) {
+    return (
+      <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-16 lg:px-8">
+        <h1 className="font-sans text-3xl">Research feed unavailable</h1>
+        <p className="mt-3 text-sm text-[var(--muted)]">arXiv could not be reached. Please try again shortly.</p>
+      </main>
+    );
+  }
+  const { papers, updatedAt } = feed;
+  return (
+    <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-10 lg:px-8">
+        <p className="eyebrow">Research discovery</p>
+        <h1 className="mt-3 font-sans text-3xl">Latest in Exoplanet Research</h1>
+        <p className="mt-3 mb-8 text-xs text-[var(--muted)]">
+          Updated {new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(updatedAt))}
+        </p>
+        <ResearchList papers={papers} />
+    </main>
+  );
+}

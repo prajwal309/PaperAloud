@@ -1,0 +1,50 @@
+export type SectionKind =
+  | "abstract"
+  | "introduction"
+  | "methodology"
+  | "results"
+  | "discussion"
+  | "conclusions"
+  | "references"
+  | "acknowledgments"
+  | "figure-captions"
+  | "table-captions"
+  | "other";
+
+export type NarrationOptions = {
+  includeReferences: boolean;
+  includeAcknowledgments: boolean;
+  includeFigureCaptions: boolean;
+  includeTableCaptions: boolean;
+  includeTableRows: boolean;
+};
+
+export type NarrationWarning = {
+  code: "unsupported-expression" | "uncertain-word-break" | "reading-order" | "unplaced-expression" | "extraction-warning" | "removed-artifact";
+  message: string;
+  sourceId?: string;
+  expression?: string;
+};
+
+export type NarrationSegment = {
+  id: string;
+  sourceId: string;
+  sourceIds: string[];
+  sourcePage?: number;
+  originalText: string;
+  narrationText: string;
+  warnings: NarrationWarning[];
+};
+
+export type NarrationSection = {
+  id: string;
+  title: string;
+  kind: SectionKind;
+  segments: NarrationSegment[];
+};
+
+export type NarrationDocument = {
+  documentId: string;
+  sections: NarrationSection[];
+  warnings: NarrationWarning[];
+};

@@ -1,0 +1,44 @@
+import { describe, expect, it } from "vitest";
+import { speechSegments } from "./segments";
+import type { NarrationDocument } from "../narration/types";
+
+describe("speech segments", () => {
+  it("groups complete narration paragraphs for native sentence-aligned streaming", () => {
+    const paragraphs = Array.from({ length: 10 }, (_, index) => `Paragraph ${index + 1} describes an exoplanet atmosphere and its measured water content.`);
+    const doc: NarrationDocument = {
+      documentId: "paper",
+      warnings: [],
+      sections: [{
+        id: "intro", title: "Introduction", kind: "introduction",
+        segments: paragraphs.map((text, index) => ({
+          id: `p${index + 1}`, sourceId: `source${index + 1}`, sourceIds: [`source${index + 1}`],
+          originalText: text, narrationText: text, warnings: [],
+        })),
+      }],
+    };
+    const parts = speechSegments(doc, 240);
+    expect(parts.length).toBeGreaterThan(1);
+    const spokenParagraphs = parts
+      .map((part, index) => (index === 0 ? part.text.replace(/^Introduction\. /, "") : part.text))
+      .flatMap((text) => text.split("\n\n"));
+    expect(spokenParagraphs).toEqual(paragraphs);
+    expect(parts.every((part) => part.sectionId === "intro")).toBe(true);
+  });
+
+  it("uses unnumbered spoken section labels once per section", () => {
+    const doc: NarrationDocument = {
+      documentId: "paper",
+      warnings: [],
+      sections: [{
+        id: "methods", title: "2.3 MATERIALS AND METHODS", kind: "methodology",
+        segments: [{
+          id: "p1", sourceId: "source1", sourceIds: ["source1"],
+          originalText: "We measured the samples.", narrationText: "We measured the samples.", warnings: [],
+        }],
+      }],
+    };
+    const [segment] = speechSegments(doc);
+    expect(segment.sectionTitle).toBe("Methods");
+    expect(segment.text).toBe("Methods. We measured the samples.");
+  });
+});
