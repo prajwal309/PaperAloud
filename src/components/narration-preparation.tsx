@@ -10,7 +10,7 @@ type WorkerResponse = { result: NarrationDocument } | { error: string };
 export function NarrationPreparation({ document }: { document: ScientificDocument }) {
   const [options, setOptions] = useState<NarrationOptions>({
     includeReferences: false,
-    includeAcknowledgments: false,
+    includeAcknowledgments: true,
     includeFigureCaptions: false,
     includeTableCaptions: false,
     includeTableRows: false,
@@ -19,6 +19,7 @@ export function NarrationPreparation({ document }: { document: ScientificDocumen
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
   const workerRef = useRef<Worker | null>(null);
+  const preparationIdRef = useRef(0);
 
   useEffect(() => () => {
     workerRef.current?.terminate();
@@ -26,6 +27,7 @@ export function NarrationPreparation({ document }: { document: ScientificDocumen
   }, []);
 
   const cancel = () => {
+    preparationIdRef.current += 1;
     workerRef.current?.terminate();
     workerRef.current = null;
     setProcessing(false);
@@ -38,12 +40,17 @@ export function NarrationPreparation({ document }: { document: ScientificDocumen
     setOptions((current) => ({ ...current, [key]: checked }));
   };
 
-  const prepare = () => {
+  const prepare = async () => {
     cancel();
+    const preparationId = preparationIdRef.current;
     setResult(null);
     setError("");
     const key = narrationCacheKey(document, options);
-    const cached = getCachedNarration(key);
+    const cached = await getCachedNarration(key).catch((caught: unknown) => {
+      setError(caught instanceof Error ? `Narration cache is unavailable: ${caught.message}` : "Narration cache is unavailable.");
+      return undefined;
+    });
+    if (preparationId !== preparationIdRef.current) return;
     if (cached) {
       setResult(cached);
       return;
@@ -56,7 +63,9 @@ export function NarrationPreparation({ document }: { document: ScientificDocumen
         if (workerRef.current !== worker) return;
         if ("error" in event.data) setError(event.data.error);
         else {
-          cacheNarration(key, event.data.result);
+          void cacheNarration(key, event.data.result).catch((caught: unknown) => {
+            setError(caught instanceof Error ? `Narration could not be cached: ${caught.message}` : "Narration could not be cached.");
+          });
           setResult(event.data.result);
         }
         worker.terminate();

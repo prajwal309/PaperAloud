@@ -6,8 +6,18 @@ import type {
   ScientificDocument,
 } from "./document-schema";
 import type { Publication } from "./research";
+import { isConclusionHeading, normalizeSectionHeading } from "./narration/headings";
 
 type TextItem = { str: string; hasEOL?: boolean; transform?: number[] };
+
+export function isPdfSectionHeading(line: string): boolean {
+  return isConclusionHeading(line) ||
+    /^(?:abstract|references|bibliography|acknowledg(?:e)?ments?|appendix(?:\s+[a-z0-9]+)?|appendices|supplement(?:al|ary)(?:\s+(?:information|materials?))?)$/i.test(normalizeSectionHeading(line)) || (
+    /^(?:[A-Z][A-Z0-9 .,&-]{3,80}|(?:\d+(?:\.\d+)*\.?)\s+[A-Z][A-Za-z])/u.test(line) &&
+    line.length < 120 &&
+    !/[.!?]$/.test(line)
+  );
+}
 
 export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publication): Promise<ScientificDocument> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -57,14 +67,13 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
 
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
-      const heading = /^(?:[A-Z][A-Z0-9 .,&-]{3,80}|(?:\d+(?:\.\d+)*)\s+[A-Z][A-Za-z])/u.test(line)
-        && line.length < 120
-        && !/[.!?]$/.test(line);
+      const heading = isPdfSectionHeading(line);
       if (heading) {
+        const sectionNumber = line.match(/^\d+(?:\.\d+)*/)?.[0];
         currentSection = {
           id: `section-${sections.length + 1}`,
           title: line,
-          level: line.match(/^\d+(?:\.\d+)*/) ? line.split(".").length : 1,
+          level: sectionNumber ? sectionNumber.split(".").length : 1,
           paragraphs: [],
           subsections: [],
           sourcePage: pageNumber,

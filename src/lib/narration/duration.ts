@@ -1,9 +1,9 @@
 import { timeline } from "../speech/buffering";
 import { speechSegments } from "../speech/segments";
-import type { NarrationDocument } from "../narration/types";
+import type { NarrationDocument } from "./types";
 
 export function estimateNarrationSeconds(document: NarrationDocument): number {
-  const segments = speechSegments(document, 2400, { includeSectionHeadings: false });
+  const segments = speechSegments(document);
   return timeline(segments, new Map()).total;
 }
 

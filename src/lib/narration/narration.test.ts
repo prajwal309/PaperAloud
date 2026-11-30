@@ -138,6 +138,11 @@ describe("document preparation", () => {
   it("classifies common section headings and inherits subsection types", () => {
     expect(classifySection("3.1 Results")).toBe("results");
     expect(classifySection("I. INTRODUCTION")).toBe("introduction");
+    expect(classifySection("Background")).toBe("background");
+    expect(classifySection("3.2. Observations and Data")).toBe("observations-data");
+    expect(classifySection("\\section{3.2. Atmospheric Retrieval}")).toBe("other");
+    expect(classifySection("Appendix A")).toBe("appendices");
+    expect(classifySection("Acknowledgments")).toBe("acknowledgments");
     expect(classifySection("2.2 Materials & Methods")).toBe("methodology");
     expect(classifySection("IV. DISCUSSION")).toBe("discussion");
     expect(classifySection("5 Conclusions")).toBe("conclusions");
@@ -180,7 +185,32 @@ describe("document preparation", () => {
     expect(result.sections.some((section) => section.kind === "acknowledgments")).toBe(true);
   });
 
-  it("can retain extracted table values for summary analysis without changing full narration defaults", () => {
+  it("preserves source section titles and narrates acknowledgments when requested", () => {
+    const fixture = documentFixture();
+    fixture.sections = [{
+      id: "background",
+      title: "2. Background",
+      level: 1,
+      paragraphs: [{ id: "background-text", text: "Earlier observations motivate this work." }],
+      subsections: [{
+        id: "retrieval",
+        title: "\\subsection{2.1. Atmospheric Retrieval}",
+        level: 2,
+        paragraphs: [{ id: "retrieval-text", text: "We analyze the retrieved spectrum." }],
+        subsections: [],
+      }],
+    }, ...fixture.sections.filter((section) => section.id === "ack")];
+    const result = prepareNarration(fixture, { ...options, includeAcknowledgments: true });
+    expect(result.sections.map((section) => section.title)).toEqual([
+      "Abstract",
+      "2. Background",
+      "\\subsection{2.1. Atmospheric Retrieval}",
+      "Acknowledgements",
+    ]);
+    expect(result.sections.at(-1)?.kind).toBe("acknowledgments");
+  });
+
+  it("can retain extracted table values without changing full narration defaults", () => {
     const defaultNarration = prepareNarration(documentFixture(), options);
     const summarySource = prepareNarration(documentFixture(), { ...options, includeTableCaptions: true, includeTableRows: true });
     expect(defaultNarration.sections.flatMap((section) => section.segments).some((segment) => segment.originalText === "0.21 0.03 1.4 2.0")).toBe(false);

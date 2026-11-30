@@ -5,8 +5,8 @@ import { Bookmark, ChevronDown, ExternalLink, Headphones } from "lucide-react";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Publication, ResearchTopic } from "@/lib/research";
 import { useLibrary } from "@/lib/library";
-import { formatDurationEstimate } from "@/lib/summarization/duration";
-import { getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/summarization/duration-cache";
+import { formatDurationEstimate } from "@/lib/narration/duration";
+import { getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/narration/duration-cache";
 import { AuthorList } from "./author-list";
 import { useSpeechPlayer } from "./speech-player";
 
@@ -42,32 +42,35 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
 
   return (
     <section>
-      <div className="mb-5 flex flex-col gap-4 border-b border-[var(--line)] pb-4 md:flex-row md:items-end md:justify-between">
-        <div className="flex max-w-full gap-5 overflow-x-auto">
+      <div className="mb-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 className="font-sans text-xl font-medium tracking-[-0.02em]">Browse Papers</h2>
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search title or author"
+            aria-label="Search publications"
+            className="h-10 w-full border-0 border-b border-[var(--line)] bg-transparent px-0 text-sm outline-none focus:border-[var(--accent)] sm:max-w-xs"
+          />
+        </div>
+        <div className="mt-3 flex max-w-full flex-wrap items-center gap-x-5 gap-y-1">
           {filters.map((filter) => (
             <button
               key={filter}
-              className={`filter-button text-xs ${topic === filter ? "active" : ""}`}
+              className={`filter-button text-sm ${topic === filter ? "active" : ""}`}
               onClick={() => setTopic(filter)}
             >
               {filter}
             </button>
           ))}
         </div>
-        <input
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search title or author"
-          aria-label="Search publications"
-          className="h-9 w-full border-0 border-b border-[var(--line)] bg-transparent px-0 text-sm outline-none focus:border-[var(--accent)] md:w-52"
-        />
       </div>
 
       {visible.slice(0, limit).map((paper) => {
         const isSaved = saved.some((item) => item.id === paper.id);
         const isExpanded = expanded === paper.id;
         const fullDuration = getCachedDuration(paper.id, "full");
-        const summaryDuration = getCachedDuration(paper.id, "summary");
+        const conclusionDuration = getCachedDuration(paper.id, "conclusion");
         return (
           <article className="paper-row" key={paper.id}>
             <div className="grid grid-cols-[minmax(0,1fr)_38px] gap-4 md:grid-cols-[112px_minmax(0,1fr)_38px]">
@@ -93,8 +96,8 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
                   <button className="primary-button min-h-10 gap-2" onClick={() => listenPaper(paper, "full")}>
                     <Headphones size={15} /> Full Paper{fullDuration ? ` · ${formatDurationEstimate(fullDuration.seconds, fullDuration.estimated)}` : ""}
                   </button>
-                  <button className="secondary-button min-h-10 gap-2" onClick={() => listenPaper(paper, "summary")}>
-                    <Headphones size={15} /> Summary{summaryDuration ? ` · ${formatDurationEstimate(summaryDuration.seconds, summaryDuration.estimated)}` : ""}
+                  <button className="secondary-button min-h-10 gap-2" onClick={() => listenPaper(paper, "conclusion")}>
+                    <Headphones size={15} /> Conclusion{conclusionDuration ? ` · ${formatDurationEstimate(conclusionDuration.seconds, conclusionDuration.estimated)}` : ""}
                   </button>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-5 text-xs text-[var(--muted)]">

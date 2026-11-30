@@ -50,11 +50,11 @@ function fixture(): ScientificDocument {
 afterEach(clearNarrationCache);
 
 describe("narration result cache", () => {
-  it("reuses processed output for the same document and options", () => {
+  it("reuses processed output for the same document and options", async () => {
     const key = narrationCacheKey(fixture(), options);
     const result = { documentId: "cache-test", sections: [], warnings: [] };
-    cacheNarration(key, result);
-    expect(getCachedNarration(key)).toBe(result);
+    await cacheNarration(key, result);
+    expect(await getCachedNarration(key)).toBe(result);
   });
 
   it("invalidates cache keys when text or narration options change", () => {

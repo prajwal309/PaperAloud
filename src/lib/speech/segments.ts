@@ -1,4 +1,5 @@
 import type { NarrationDocument } from "../narration/types";
+import { spokenSectionHeading } from "../narration/headings";
 
 export type SpeechSegment = {
   id: string;
@@ -8,23 +9,6 @@ export type SpeechSegment = {
   text: string;
   warnings: string[];
 };
-
-function spokenSectionTitle(kind: string, title: string): string {
-  const canonical: Readonly<Record<string, string>> = {
-    abstract: "Abstract",
-    introduction: "Introduction",
-    methodology: "Methods",
-    results: "Results",
-    discussion: "Discussion",
-    conclusions: "Conclusion",
-    references: "References",
-    acknowledgments: "Acknowledgments",
-    "figure-captions": "Figure captions",
-    "table-captions": "Table captions",
-  };
-  if (canonical[kind]) return canonical[kind];
-  return title.replace(/^\s*(?:(?:\d+(?:\.\d+)*\.?)|(?:[IVX]+[.)]))\s*/i, "").trim();
-}
 
 export function speechSegments(
   document: NarrationDocument,
@@ -50,7 +34,7 @@ export function speechSegments(
 
     const title = section.speakHeading === false || options.includeSectionHeadings === false
       ? ""
-      : spokenSectionTitle(section.kind, section.title);
+      : spokenSectionHeading(section.title, section.kind);
     return groups.map((items, index) => ({
       id: `${section.id}-${index + 1}`,
       sourceId: items[0].sourceId,

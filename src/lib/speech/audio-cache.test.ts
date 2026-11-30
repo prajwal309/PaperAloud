@@ -10,9 +10,9 @@ describe("speech cache compatibility", () => {
     const oldKey = Array.from(new Uint8Array(oldHash), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const female = await audioKey("paper", "v1", "segment", text, "female");
     const male = await audioKey("paper", "v1", "segment", text, "male");
-    const summary = await audioKey("paper", "v1", "segment", text, "female", "summary");
+    const conclusion = await audioKey("paper", "v1", "segment", text, "female", "conclusion");
     expect(female).not.toBe(oldKey);
     expect(male).not.toBe(female);
-    expect(summary).not.toBe(female);
+    expect(conclusion).not.toBe(female);
   });
 });

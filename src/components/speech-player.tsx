@@ -3,7 +3,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { Publication } from "@/lib/research";
 import type { ScientificDocument } from "@/lib/document-schema";
-import type { NarrationDocument } from "@/lib/narration/types";
+import { extractConclusionNarration } from "@/lib/narration/conclusion";
+import type { NarrationMode } from "@/lib/narration/types";
 import type { Backend, Narrator, SpeechAudio } from "@/lib/speech/types";
 import { PocketEngine } from "@/lib/speech/pocket-engine";
 import { AudioRingOutput } from "@/lib/speech/audio-ring-output";
@@ -15,9 +16,7 @@ import { locateTime, segmentDuration, timeline } from "@/lib/speech/buffering";
 import type { SpeechSegment } from "@/lib/speech/segments";
 import { loadPublication } from "@/lib/load-publication";
 import { speechPerformance } from "@/lib/speech/performance";
-import { cacheDuration } from "@/lib/summarization/duration-cache";
-import { summarizeNarration, terminateSummarizationWorker } from "@/lib/summarization/worker-client";
-import type { NarrationMode, SummaryProgress } from "@/lib/summarization/types";
+import { cacheDuration } from "@/lib/narration/duration-cache";
 import { AudioPlayer } from "./audio-player";
 import type { PlayerView } from "./audio-player";
 
@@ -111,7 +110,6 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
   const [title, setTitle] = useState("");
   const [authors, setAuthors] = useState<string[]>([]);
   const [mode, setMode] = useState<NarrationMode>("full");
-  const [summaryReady, setSummaryReady] = useState(false);
   const [chapters, setChapters] = useState<{ id: string; title: string; index: number }[]>([]);
   const [buffered, setBuffered] = useState<number[]>([]);
   const [completed, setCompleted] = useState<number[]>([]);
@@ -121,6 +119,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   const [warning, setWarning] = useState("");
+  const [notice, setNotice] = useState("");
   const [voice, setVoice] = useState<Narrator>("female");
   const [speed, setSpeed] = useState(1);
   const [volume, setVolume] = useState(1);
@@ -173,7 +172,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
           if (!current) return;
           playingRef.current = true;
           setPlaying(true);
-          setStatus("Playing.");
+          setStatus(current.mode === "conclusion" ? "Playing conclusion." : "Playing.");
           speechPerformance({ stage: "playback-started", session: current.id, durationMs: performance.now() - startedAtRef.current });
         },
         onProgress: (index, elapsed) => {
@@ -251,7 +250,6 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     return () => {
       abortRef.current?.abort();
       preparationAbortRef.current?.abort();
-      terminateSummarizationWorker();
       engineRef.current?.dispose();
       outputRef.current?.dispose();
       void contextRef.current?.close();
@@ -285,7 +283,6 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     setDocumentId("");
     setTitle("");
     setAuthors([]);
-    setSummaryReady(false);
     setChapters([]);
     setBuffered([]);
     setCompleted([]);
@@ -293,6 +290,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     setSegment(null);
     setError("");
     setWarning("");
+    setNotice("");
     setStatus("");
     setPlaying(false);
     setPosition({ index: 0, total: 0, elapsed: 0, duration: 0 });
@@ -308,17 +306,17 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     playingRef.current = false;
     setPlaying(true);
     setError("");
-    setStatus("Preparing streamed audio…");
+    setStatus("Preparing audio…");
     setBuffered([]);
     const completedStart = performance.now();
     try {
-      const [engine, output] = await Promise.all([ensureEngine(), ensureOutput()]);
+      const output = await ensureOutput();
       if (generation !== generationRef.current || sessionRef.current !== session) return;
       output.reset(generation);
       output.setSpeed(speedRef.current);
       output.setStartThreshold(0.16);
       output.start();
-      speechPerformance({ stage: "model-ready-for-playback", session: session.id, durationMs: performance.now() - completedStart });
+      speechPerformance({ stage: "audio-output-ready", session: session.id, durationMs: performance.now() - completedStart });
       let currentIndex = index;
       while (true) {
         if (generation !== generationRef.current || controller.signal.aborted) return;
@@ -375,6 +373,8 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
         } else {
           const streamStarted = performance.now();
           speechPerformance({ stage: "inference-start", session: session.id });
+          const engine = await ensureEngine();
+          if (generation !== generationRef.current || controller.signal.aborted) return;
           const speech = await engine.stream(item.text, voiceRef.current, controller.signal);
           const cacheChunks: Float32Array[] = [];
           let sampleCount = 0;
@@ -497,10 +497,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     setTitle(paperTitle);
     setAuthors(paperAuthors);
     setMode(narrationMode);
-    setSummaryReady(narrationMode === "full");
-    if (narrationMode === "summary") {
-      setWarning("AI-generated research summary. Verify important claims, values, and caveats against the source paper.");
-    }
+    setNotice("");
     setStatus("Retrieving paper…");
     wantsPlaybackRef.current = true;
     setPlaying(true);
@@ -517,9 +514,16 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
         const document = await load(controller.signal);
         if (generation !== generationRef.current) return;
         speechPerformance({ stage: "document-ready", session: generation, durationMs: performance.now() - retrievalStarted });
-        setStatus(narrationMode === "summary" ? "Preparing the full paper for summarization…" : "Preparing narration…");
+        setStatus(narrationMode === "conclusion" ? "Preparing conclusion…" : "Preparing narration…");
         const preparationStarted = performance.now();
-        const prepared = await prepareNarrationInWorker(document, controller.signal, narrationMode === "summary");
+        const prepared = await prepareNarrationInWorker(
+          document,
+          controller.signal,
+          false,
+          (message) => {
+            if (!controller.signal.aborted) setWarning(`Narration cache is unavailable: ${message}`);
+          },
+        );
         const progressKey = `${document.id}:${document.metadata.version ?? ""}:${narrationMode}`;
         const saved = progressByModeRef.current.get(progressKey);
         const resumeIndex = saved?.finished ? 0 : saved?.index ?? 0;
@@ -541,7 +545,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
           if (!hasAccessibleFullText(prepared)) {
             throw new Error("Full-paper narration is unavailable because no accessible full text was extracted.");
           }
-          session.segments = speechSegments(prepared, 2400, { includeSectionHeadings: false });
+          session.segments = speechSegments(prepared, 2400);
           if (!session.segments.length) throw new Error("No narratable text was extracted from this document.");
           session.index = Math.min(resumeIndex, session.segments.length - 1);
           session.offset = session.index === resumeIndex ? resumeOffset : 0;
@@ -557,87 +561,45 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
             seconds: currentTiming.total,
             estimated: currentTiming.estimated,
           });
-          setSummaryReady(true);
           preparationAbortRef.current = null;
           startPlayback(session.index, session.offset);
         } else {
-          setChapters([]);
-          setTiming(null);
-          let playbackStarted = false;
-          const appendSection = (section: NarrationDocument["sections"][number]) => {
-            if (sessionRef.current !== session || controller.signal.aborted) return;
-            const added = speechSegments({
-              documentId: prepared.documentId,
-              sections: [section],
-              warnings: [],
-            }, 2400, { includeSectionHeadings: false });
-            if (!added.length) return;
-            session.segments.push(...added);
-            setChapters(session.segments.flatMap((item, index) =>
-              index === 0 || item.sectionId !== session.segments[index - 1].sectionId
-                ? [{ id: item.sectionId, title: item.sectionTitle, index }]
-                : [],
-            ));
-            const currentTiming = timeline(session.segments, durationRef.current);
-            setTiming(currentTiming);
-            cacheDuration(session.document.id, session.mode, {
-              seconds: currentTiming.total,
-              estimated: currentTiming.estimated,
-            });
-            notifySession(session);
-            if (!playbackStarted && session.segments.length > resumeIndex) {
-              playbackStarted = true;
-              session.index = resumeIndex;
-              session.offset = resumeOffset;
-              startPlayback(resumeIndex, resumeOffset);
-            }
-          };
-          const narration = await summarizeNarration(
-            prepared,
-            (progress: SummaryProgress) => {
-              if (sessionRef.current !== session || controller.signal.aborted) return;
-              if (progress.stage === "loading-model") {
-                setStatus(progress.detail ?? "Loading the local summary model…");
-              } else if (progress.completed !== undefined && progress.total !== undefined) {
-                const label = progress.stage === "reading-paper" ? "Analyzing paper" :
-                  progress.stage === "condensing-evidence" ? "Condensing evidence" : "Writing summary";
-                setStatus(playbackStarted
-                  ? `Playing · ${label.toLowerCase()} (${progress.completed}/${progress.total})…`
-                  : `${label} (${progress.completed}/${progress.total})…`);
-              }
-            },
-            controller.signal,
-            appendSection,
-          );
-          if (sessionRef.current !== session) return;
-          if (!session.segments.length) throw new Error("The local model did not produce any summary sections.");
-          session.complete = true;
-          notifySession(session);
-          if (!playbackStarted) {
-            session.index = Math.min(resumeIndex, session.segments.length - 1);
-            session.offset = session.index === resumeIndex ? resumeOffset : 0;
-            startPlayback(session.index, session.offset);
+          const selection = extractConclusionNarration(document, prepared);
+          if (selection.source === "unavailable") {
+            throw new Error("No conclusion section or abstract text could be extracted for narration.");
           }
-          if (narration.warnings.length) setWarning(narration.warnings.map((item) => item.message).join(" "));
+          if (selection.source === "abstract") {
+            setNotice("No conclusion section was found; playing the abstract instead.");
+          }
+          session.segments = speechSegments(selection.narration, 2400);
+          if (!session.segments.length) throw new Error("No conclusion or abstract text could be prepared for narration.");
+          session.complete = true;
+          session.index = Math.min(resumeIndex, session.segments.length - 1);
+          session.offset = session.index === resumeIndex ? resumeOffset : 0;
+          setChapters(session.segments.flatMap((item, index) =>
+            index === 0 || item.sectionId !== session.segments[index - 1].sectionId
+              ? [{ id: item.sectionId, title: item.sectionTitle, index }]
+              : [],
+          ));
           const currentTiming = timeline(session.segments, durationRef.current);
           setTiming(currentTiming);
           cacheDuration(session.document.id, session.mode, {
             seconds: currentTiming.total,
             estimated: currentTiming.estimated,
           });
-          setSummaryReady(true);
           preparationAbortRef.current = null;
+          startPlayback(session.index, session.offset);
         }
         speechPerformance({ stage: "narration-ready", session: generation, durationMs: performance.now() - preparationStarted });
       } catch (caught) {
-        if (controller.signal.aborted || sessionRef.current?.id !== generation) return;
+        if (controller.signal.aborted || generation !== generationRef.current) return;
         const current = sessionRef.current;
         if (current && current.segments.length) {
           current.complete = true;
           notifySession(current);
           preparationAbortRef.current = null;
-          setStatus("Summary generation stopped; queued speech will finish.");
-          setError(caught instanceof Error ? caught.message : "Summary generation failed.");
+          setStatus("Narration preparation stopped; queued speech will finish.");
+          setError(caught instanceof Error ? caught.message : "Narration preparation failed.");
           return;
         }
         if (current) {
@@ -749,7 +711,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     : 0;
 
   const player: PlayerView = {
-    documentId, title, authors, mode, summaryReady, segment, chapters, buffered, completed, generating, expanded, status, error, warning, voice, speed, volume, muted,
+    documentId, title, authors, mode, segment, chapters, buffered, completed, generating, expanded, status, error, warning, notice, voice, speed, volume, muted,
     playing, position, timing, overall,
     togglePlayback: () => {
       const session = sessionRef.current;

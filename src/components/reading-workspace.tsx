@@ -12,9 +12,9 @@ import { NarrationPreparation } from "./narration-preparation";
 import { loadPublication } from "@/lib/load-publication";
 import { useSpeechPlayer } from "./speech-player";
 import { prepareNarrationInWorker } from "@/lib/narration/client";
-import { getCachedSummary, summaryCacheKey } from "@/lib/summarization/cache";
-import { cacheDuration, getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/summarization/duration-cache";
-import { estimateNarrationSeconds, formatDurationEstimate } from "@/lib/summarization/duration";
+import { extractConclusionNarration } from "@/lib/narration/conclusion";
+import { cacheDuration, getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/narration/duration-cache";
+import { estimateNarrationSeconds, formatDurationEstimate } from "@/lib/narration/duration";
 
 type Props = {
   publication: Publication;
@@ -86,26 +86,23 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
       if (controller.signal.aborted) return;
       const duration = { seconds: estimateNarrationSeconds(prepared), estimated: true };
       cacheDuration(document.id, "full", duration);
+      const conclusion = extractConclusionNarration(document, prepared).narration;
+      if (conclusion.sections.length) {
+        cacheDuration(document.id, "conclusion", {
+          seconds: estimateNarrationSeconds(conclusion),
+          estimated: true,
+        });
+      } else {
+        setDurationError({
+          documentId: document.id,
+          message: "No conclusion or abstract text is available to estimate.",
+        });
+      }
     }).catch((caught: unknown) => {
       if (!controller.signal.aborted) {
         setDurationError({
           documentId: document.id,
           message: caught instanceof Error ? caught.message : "The full-paper duration could not be estimated.",
-        });
-      }
-    });
-
-    void prepareNarrationInWorker(document, controller.signal, true).then((prepared) => {
-      if (controller.signal.aborted) return;
-      const summary = getCachedSummary(summaryCacheKey(prepared));
-      if (!summary) return;
-      const duration = { seconds: estimateNarrationSeconds(summary), estimated: true };
-      cacheDuration(document.id, "summary", duration);
-    }).catch((caught: unknown) => {
-      if (!controller.signal.aborted) {
-        setDurationError({
-          documentId: document.id,
-          message: caught instanceof Error ? caught.message : "The summary duration could not be estimated.",
         });
       }
     });
@@ -131,7 +128,7 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
     })).filter((section) => section.title.toLowerCase().includes(normalized) || section.paragraphs.length > 0);
   }, [query, searchableSections]);
   const fullDuration = document ? getCachedDuration(document.id, "full") : undefined;
-  const summaryDuration = document ? getCachedDuration(document.id, "summary") : undefined;
+  const conclusionDuration = document ? getCachedDuration(document.id, "conclusion") : undefined;
 
   const removeCache = async () => {
     if (!uploadId) await removeCachedDocument(publication.id);
@@ -178,14 +175,14 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
           </button>
           <button
             className="secondary-button min-h-12 gap-2"
-            onClick={() => listenDocument(document, "summary")}
+            onClick={() => listenDocument(document, "conclusion")}
           >
             <Headphones size={17} />
-            <span>Summary · {summaryDuration ? formatDurationEstimate(summaryDuration.seconds, summaryDuration.estimated) : "Duration unavailable"} <span className="font-normal">· AI-generated</span></span>
+            <span>Conclusion · {conclusionDuration ? formatDurationEstimate(conclusionDuration.seconds, conclusionDuration.estimated) : "Duration unavailable"}</span>
           </button>
         </div>
         <p className="mt-3 max-w-3xl text-xs leading-5 text-[var(--muted)]">
-          The summary is generated on this device from accessible full-text content. Verify important claims, values, and caveats against the source.
+          Conclusion reads the authors&apos; conclusion section. If no conclusion is available, the paper&apos;s abstract is used instead.
         </p>
         {durationError?.documentId === document.id && <p className="mt-2 text-xs text-[var(--muted)]" role="status">{durationError.message}</p>}
         <div className="mt-6 grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)_190px]">

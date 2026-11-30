@@ -1,30 +1,28 @@
 import type { DocumentParagraph, DocumentSection, ScientificDocument } from "../document-schema";
 import { canRepairBrokenWord, normalizeScientificText } from "./normalize";
+import { normalizeSectionHeading } from "./headings";
 import type { NarrationDocument, NarrationOptions, NarrationSection, SectionKind } from "./types";
 
 export function classifySection(title: string, parent: SectionKind = "other"): SectionKind {
-  const heading = title
-    .replace(/^\s*(?:(?:\d+(?:\.\d+)*\.?)|(?:[IVX]+[.)]))\s*/i, "")
-    .replace(/[:.]+$/, "")
-    .trim()
-    .toLowerCase();
+  const heading = normalizeSectionHeading(title).toLowerCase();
   if (/^abstract\b/.test(heading)) return "abstract";
-  if (/^(?:introduction|background|motivation|related work)\b/.test(heading)) return "introduction";
-  if (/^(?:methods?|methodology|materials\s*(?:and|&)\s*methods|experimental methods?|observational methods?|data and methods|data acquisition|observations)\b/.test(heading)) return "methodology";
+  if (/^(?:introduction|motivation|related work)\b/.test(heading)) return "introduction";
+  if (/^background\b/.test(heading)) return "background";
+  if (/^(?:observations?\s*(?:and|&)\s*data|data\s*(?:and|&)\s*observations?|observational data)\b/.test(heading)) return "observations-data";
+  if (/^(?:methods?|methodology|materials\s*(?:and|&)\s*methods|experimental methods?|observational methods?|data and methods|data acquisition)\b/.test(heading)) return "methodology";
+  if (/^observations?\b/.test(heading)) return "observations-data";
   if (/^results?(?:\s+and\s+discussion)?\b/.test(heading)) return "results";
+  if (/^(?:conclusions?(?:\s*(?:and|&)\s*(?:future work|outlook))?|summary(?:\s*(?:and|&)\s*conclusions?)?|discussion\s*(?:and|&)\s*conclusions?|concluding remarks?)\b/.test(heading)) return "conclusions";
   if (/^discussion\b/.test(heading)) return "discussion";
-  if (/^(?:conclusions?|summary(?:\s+and\s+conclusions?)?)\b/.test(heading)) return "conclusions";
   if (/^(?:references|bibliography)\b/.test(heading)) return "references";
   if (/^acknowledg(?:e)?ments?\b/.test(heading)) return "acknowledgments";
+  if (/^(?:appendix|appendices)\b/.test(heading)) return "appendices";
   return parent;
 }
 
 function shouldOmitSection(title: string): boolean {
-  const heading = title
-    .replace(/^\s*(?:(?:\d+(?:\.\d+)*\.?)|(?:[IVX]+[.)]))\s*/i, "")
-    .trim()
-    .toLowerCase();
-  return /^(?:table of contents|contents|list of (?:figures|tables)|author information|author affiliations|author contributions|conflicts? of interest|competing interests|supplementary (?:information|materials?))\b/.test(heading);
+  const heading = normalizeSectionHeading(title).toLowerCase();
+  return /^(?:table of contents|contents|list of (?:figures|tables)|author information|author affiliations|affiliations|author contributions|conflicts? of interest|competing interests|supplementary (?:information|materials?))\b/.test(heading);
 }
 
 function isMetadataArtifact(text: string): boolean {

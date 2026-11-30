@@ -5,7 +5,7 @@ import Link from "next/link";
 import { CheckCircle2, ChevronDown, ChevronUp, Circle, CircleDashed, Headphones, LoaderCircle, Pause, Play, RotateCcw, RotateCw, SkipBack, SkipForward, Square, Volume2, VolumeX } from "lucide-react";
 import type { Narrator } from "@/lib/speech/types";
 import type { SpeechSegment } from "@/lib/speech/segments";
-import type { NarrationMode } from "@/lib/summarization/types";
+import type { NarrationMode } from "@/lib/narration/types";
 import { bufferedRanges, chapterInfo } from "@/lib/speech/buffering";
 import type { timeline } from "@/lib/speech/buffering";
 import { AuthorList } from "./author-list";
@@ -15,7 +15,6 @@ export type PlayerView = {
   title: string;
   authors: string[];
   mode: NarrationMode;
-  summaryReady: boolean;
   segment: SpeechSegment | null;
   chapters: { id: string; title: string; index: number }[];
   buffered: number[];
@@ -25,6 +24,7 @@ export type PlayerView = {
   status: string;
   error: string;
   warning: string;
+  notice: string;
   voice: Narrator;
   speed: number;
   volume: number;
@@ -178,7 +178,7 @@ export function AudioPlayer({ player }: { player: PlayerView }) {
           <div className="audio-controls-panel">
             <div className="audio-player-heading">
               <div className="audio-player-metadata">
-                {player.expanded && <p className="audio-eyebrow">{player.mode === "summary" ? "AI-generated research summary" : "Now listening"}</p>}
+                {player.expanded && <p className="audio-eyebrow">{player.mode === "conclusion" ? "Authors' conclusion" : "Now listening"}</p>}
                 <p className="audio-player-title" title={player.title}>{player.title}</p>
                 <AuthorList authors={player.authors} />
                 <p className="audio-player-chapter">{player.segment?.sectionTitle ?? "Preparing your paper"}</p>
@@ -194,6 +194,7 @@ export function AudioPlayer({ player }: { player: PlayerView }) {
                 </div>
               </div>
             </div>
+            {player.notice && <p className="audio-message" role="status">{player.notice}</p>}
             {player.expanded && <Settings player={player} />}
             {player.error && <p role="alert" className="audio-message">{player.error}</p>}
             {(player.error || player.warning.startsWith("Buffering stopped:")) && player.segment && <button className="audio-text-button" onClick={player.retry}>Retry audio</button>}

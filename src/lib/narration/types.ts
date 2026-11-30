@@ -1,15 +1,20 @@
 export type SectionKind =
   | "abstract"
   | "introduction"
+  | "background"
+  | "observations-data"
   | "methodology"
   | "results"
   | "discussion"
   | "conclusions"
   | "references"
   | "acknowledgments"
+  | "appendices"
   | "figure-captions"
   | "table-captions"
   | "other";
+
+export type NarrationMode = "full" | "conclusion";
 
 export type NarrationOptions = {
   includeReferences: boolean;

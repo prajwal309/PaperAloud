@@ -25,7 +25,7 @@ describe("speech segments", () => {
     expect(parts.every((part) => part.sectionId === "intro")).toBe(true);
   });
 
-  it("uses unnumbered spoken section labels once per section", () => {
+  it("speaks numbered section headings naturally and once per section", () => {
     const doc: NarrationDocument = {
       documentId: "paper",
       warnings: [],
@@ -38,8 +38,25 @@ describe("speech segments", () => {
       }],
     };
     const [segment] = speechSegments(doc);
-    expect(segment.sectionTitle).toBe("Methods");
-    expect(segment.text).toBe("Methods. We measured the samples.");
+    expect(segment.sectionTitle).toBe("Section 2 point 3, MATERIALS AND METHODS");
+    expect(segment.text).toBe("Section 2 point 3, MATERIALS AND METHODS. We measured the samples.");
+  });
+
+  it("cleans LaTeX markup from numbered headings without changing their meaning", () => {
+    const doc: NarrationDocument = {
+      documentId: "paper",
+      warnings: [],
+      sections: [{
+        id: "retrieval", title: "\\section{3.2. Atmospheric Retrieval}", kind: "other",
+        segments: [{
+          id: "p1", sourceId: "source1", sourceIds: ["source1"],
+          originalText: "We retrieve the atmospheric spectrum.", narrationText: "We retrieve the atmospheric spectrum.", warnings: [],
+        }],
+      }],
+    };
+    const [segment] = speechSegments(doc);
+    expect(segment.text).toBe("Section 3 point 2, Atmospheric Retrieval. We retrieve the atmospheric spectrum.");
+    expect(segment.text).not.toMatch(/[\\$]/);
   });
 
   it("can omit headings from narration while retaining section metadata", () => {

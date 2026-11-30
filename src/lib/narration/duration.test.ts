@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ScientificDocument } from "../document-schema";
-import { prepareNarration } from "../narration/prepare";
+import { prepareNarration } from "./prepare";
 import { estimateNarrationSeconds, formatDurationEstimate } from "./duration";
 
 function documentFixture(): ScientificDocument {
@@ -41,7 +41,7 @@ describe("narration duration estimates", () => {
       includeTableCaptions: false,
       includeTableRows: false,
     });
-    expect(estimateNarrationSeconds(prepared)).toBeCloseTo(103.36);
+    expect(estimateNarrationSeconds(prepared)).toBeCloseTo(104.28);
     expect(formatDurationEstimate(102.8)).toBe("~2 min");
     expect(formatDurationEstimate(120, false)).toBe("2 min");
   });
