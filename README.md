@@ -1,8 +1,8 @@
-# Auditoria
+# PaperAloud
 
 **Knowledge beyond the written word.**
 
-Auditoria helps readers discover academic papers and listen to them. It extracts paper text in the browser, prepares scientific narration, and generates speech locally—without sending documents to a speech-generation service.
+PaperAloud helps readers discover academic papers and listen to them. It extracts paper text in the browser, prepares scientific narration, and generates speech locally—without sending documents to a speech-generation service.
 
 ## What it does
 
@@ -33,8 +33,8 @@ The summary pipeline processes the full accessible paper text in ordered chunks,
 To select a compatible Transformers.js text-to-text model and revision at build time, set:
 
 ```bash
-NEXT_PUBLIC_AUDITORIA_SUMMARY_MODEL_ID=Xenova/flan-t5-small
-NEXT_PUBLIC_AUDITORIA_SUMMARY_MODEL_REVISION=311454e83bc784267fd7eef5940ee854144abbec
+NEXT_PUBLIC_PAPERALOUND_SUMMARY_MODEL_ID=Xenova/flan-t5-small
+NEXT_PUBLIC_PAPERALOUND_SUMMARY_MODEL_REVISION=311454e83bc784267fd7eef5940ee854144abbec
 ```
 
 Changing the model may change its license, required assets, performance, and quality. Confirm its license and browser compatibility before deploying.
@@ -63,7 +63,7 @@ The production build uses Next.js Webpack mode for reliable worker and WASM asse
 
 ## Deployment and privacy
 
-Auditoria is a Next.js, TypeScript, and React application intended for standard Vercel deployment. Speech and summary inference run in the user's browser; Vercel does not run inference or serve model endpoints. Model files are fetched directly by the browser from their public model repositories when needed.
+PaperAloud is a Next.js, TypeScript, and React application intended for standard Vercel deployment. Speech and summary inference run in the user's browser; Vercel does not run inference or serve model endpoints. Model files are fetched directly by the browser from their public model repositories when needed.
 
 Paper extraction, preprocessing, summarization, and speech generation are client-side. Cached documents, playback state, and audio remain in browser storage. Research summaries are marked AI-generated and cached separately from narration text and audio. No paid inference API, Python inference server, GPU server, or additional database is required.
 

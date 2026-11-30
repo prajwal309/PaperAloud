@@ -10,7 +10,7 @@ const navigation = [
   { href: "/discover", label: "Discover" },
   { href: "/about", label: "About" },
   { href: "/developer", label: "Developer" },
-  { href: "/support", label: "Support Auditoria" },
+  { href: "/support", label: "Support PaperAloud" },
 ];
 
 export function SiteHeader() {
@@ -23,8 +23,8 @@ export function SiteHeader() {
     <>
       <header className="border-b border-[var(--line)] bg-[var(--paper)]">
         <div className="mx-auto flex h-16 max-w-[1180px] items-center justify-between px-5 lg:px-8">
-          <Link href="/" className="wordmark" aria-label="Auditoria home">
-            Auditoria
+          <Link href="/" className="wordmark" aria-label="PaperAloud home">
+            PaperAloud
           </Link>
           <nav className="hidden items-center gap-5 text-[13px] lg:gap-7 lg:text-sm md:flex" aria-label="Primary navigation">
             {navigation.map((item) => (

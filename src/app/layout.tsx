@@ -7,10 +7,14 @@ import { SpeechPlayerProvider } from "@/components/speech-player";
 
 export const metadata: Metadata = {
   title: {
-    default: "Auditoria — Knowledge beyond the written word.",
-    template: "%s — Auditoria",
+    default: "PaperAloud — Knowledge beyond the written word.",
+    template: "%s — PaperAloud",
   },
-  description: "Discover, listen to, and explore the latest scientific research.",
+  applicationName: "PaperAloud",
+  description: "PaperAloud helps you discover, read, and listen to scientific research.",
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

@@ -51,6 +51,9 @@ button { cursor: pointer; }
   letter-spacing: -1.25px;
   font-weight: 700;
 }
+@media (max-width: 360px) {
+  .wordmark { font-size: 21px; letter-spacing: -1px; }
+}
 .nav-link { color: var(--muted); transition: color 150ms ease; }
 .nav-link:hover, .nav-link.active { color: var(--burgundy); }
 .nav-link.active { border-bottom: 2px solid var(--champagne); }
@@ -146,41 +149,12 @@ select:focus-visible { outline: 2px solid var(--champagne); outline-offset: 3px;
   white-space: nowrap;
   pointer-events: none;
 }
-.author-list-text,
-.author-list-button {
+.author-list-text {
   display: block;
   max-width: 100%;
-  white-space: nowrap;
-}
-.author-list-button {
   overflow: hidden;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-}
-.author-list-popover {
-  position: absolute;
-  z-index: 10;
-  top: 100%;
-  left: 0;
-  display: none;
-  width: max-content;
-  max-width: 100%;
-  max-height: 14rem;
-  overflow-y: auto;
-  overflow-wrap: anywhere;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: 0 4px 12px rgb(48 39 42 / 10%);
-  white-space: normal;
-}
-.author-list-popover[data-open="true"] { display: block; }
-@media (hover: hover) {
-  .author-list-trigger:hover .author-list-popover { display: block; }
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .paper-row h3 a { color: var(--burgundy); }
 .paper-row h3 a:hover { color: var(--deep-burgundy); }
@@ -241,7 +215,6 @@ main a:hover { color: var(--deep-burgundy); }
 .audio-player-title { overflow: hidden; color: var(--white); font-size: 15px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
 .is-expanded .audio-player-title { margin-top: 4px; font-size: 18px; }
 .audio-player-metadata .author-list-container { margin-top: 0; color: var(--champagne); }
-.audio-player-metadata .author-list-popover { top: auto; bottom: 100%; color: var(--ink); }
 .audio-player-chapter { overflow: hidden; color: var(--champagne); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .audio-dock-actions { position: absolute; top: 12px; right: 14px; display: flex; }
 .audio-icon, .audio-play { display: inline-flex; flex: none; align-items: center; justify-content: center; border: 0; transition: background-color 150ms ease, color 150ms ease; }

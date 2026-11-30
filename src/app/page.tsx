@@ -24,7 +24,7 @@ export default async function Home() {
     <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-9 lg:px-8">
         <section className="mb-9 flex flex-col justify-between gap-5 border-b border-[var(--line)] pb-7 sm:flex-row sm:items-end">
           <div>
-            <h1 className="font-sans text-[30px] leading-none tracking-[-0.02em]">Auditoria</h1>
+            <h1 className="font-sans text-[30px] leading-none tracking-[-0.02em]">PaperAloud</h1>
             <p className="mt-2 text-[15px] italic text-[var(--muted)]">Knowledge beyond the written word.</p>
           </div>
           <p className="max-w-xs text-sm leading-6 text-[var(--muted)]">

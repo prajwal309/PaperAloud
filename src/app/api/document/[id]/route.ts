@@ -19,7 +19,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
     const response = await fetch(target, {
       signal: controller.signal,
       redirect: "follow",
-      headers: { "User-Agent": "Auditoria/1.0 (scientific document reader)" },
+      headers: { "User-Agent": "PaperAloud/1.0 (scientific document reader)" },
       cache: "force-cache",
     });
     if (!response.ok) return NextResponse.json({ error: `arXiv returned ${response.status}` }, { status: response.status });

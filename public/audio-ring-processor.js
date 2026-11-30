@@ -1,4 +1,4 @@
-class AuditoriaAudioRingProcessor extends AudioWorkletProcessor {
+class PaperAloudAudioRingProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.capacity = 1 << 18;
@@ -153,4 +153,4 @@ class AuditoriaAudioRingProcessor extends AudioWorkletProcessor {
   }
 }
 
-registerProcessor("auditoria-audio-ring", AuditoriaAudioRingProcessor);
+registerProcessor("paperaloud-audio-ring", PaperAloudAudioRingProcessor);

@@ -1,8 +1,8 @@
-# Step 1 — Establish the Auditoria Website
+# Step 1 — Establish the PaperAloud Website
 
-Create a professional academic paper-to-audio web application named **Auditoria**, with the tagline **"Knowledge beyond the written word."**
+Create a professional academic paper-to-audio web application named **PaperAloud**, with the tagline **"Knowledge beyond the written word."**
 
-Auditoria should be a research-first platform that makes discovering and listening to scientific publications effortless. Users should not need to upload a paper before experiencing the website. Instead, present the latest scientific publications immediately upon arrival.
+PaperAloud should be a research-first platform that makes discovering and listening to scientific publications effortless. Users should not need to upload a paper before experiencing the website. Instead, present the latest scientific publications immediately upon arrival.
 
 ## 1. Technology stack
 
@@ -24,7 +24,7 @@ Think like a senior UI/UX designer creating a premium scholarly platform inspire
 - Use **Helvetica Neue** throughout the website, with Helvetica and Arial as fallback fonts.
 - Create a timeless, minimalist, and intellectually sophisticated visual identity.
 - Use warm off-white backgrounds, charcoal typography, and a restrained accent color.
-- Design a distinctive and understated Auditoria wordmark.
+- Design a distinctive and understated PaperAloud wordmark.
 - Emphasize typography, whitespace, alignment, and visual hierarchy.
 - Avoid excessive cards, gradients, shadows, oversized buttons, and generic AI aesthetics.
 - Maintain consistent content widths, spacing, navigation, and typography throughout the website.
@@ -35,7 +35,7 @@ The website should feel like an established academic publication rather than an 
 
 Create a compact and consistent navigation bar containing:
 
-- Auditoria logo
+- PaperAloud logo
 - Discover
 - My Library
 - About
@@ -50,7 +50,7 @@ Make research discovery the primary experience.
 
 Create a compact introductory section featuring:
 
-**Auditoria**
+**PaperAloud**
 
 *Knowledge beyond the written word.*
 
@@ -118,7 +118,7 @@ Establish the following pages:
 - **Publication Details:** View paper metadata, abstract, and original publication link.
 - **Listening Workspace:** Establish the interface for future narration and playback functionality.
 - **My Library:** Save, organize, and revisit publications locally.
-- **About:** Explain Auditoria's purpose and vision.
+- **About:** Explain PaperAloud's purpose and vision.
 - **Privacy Policy:** Clearly explain document handling and local data storage.
 
 Do not display nonfunctional controls as if they were operational.
@@ -137,7 +137,7 @@ Establish independent modules for:
 - Local persistence
 - Shared UI components
 
-Make academic categories configurable so Auditoria can eventually expand into physics, chemistry, mathematics, computer science, medicine, and other disciplines without requiring architectural changes.
+Make academic categories configurable so PaperAloud can eventually expand into physics, chemistry, mathematics, computer science, medicine, and other disciplines without requiring architectural changes.
 
 Exoplanet research is the initial focus, not a permanent limitation.
 

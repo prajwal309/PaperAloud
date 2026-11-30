@@ -19,7 +19,7 @@ export default function DeveloperPage() {
           <div className="mt-7 flex flex-wrap gap-3">
             <Link className="primary-button" href="/discover">Explore research</Link>
             <Link className="inline-flex min-h-10 items-center border border-[var(--line)] px-4 text-sm text-[var(--burgundy)] transition-colors hover:border-[var(--burgundy)]" href="/support">
-              Support Auditoria
+              Support PaperAloud
             </Link>
           </div>
         </div>
@@ -62,11 +62,11 @@ export default function DeveloperPage() {
           </div>
         </div>
         <div>
-          <p className="eyebrow">Why Auditoria</p>
+          <p className="eyebrow">Why PaperAloud</p>
           <h2 className="mt-3 font-sans text-2xl font-medium text-[var(--burgundy)]">A paper should fit more moments in your day</h2>
           <p className="mt-4">
             Research papers are full of big ideas—and sometimes paragraphs that have clearly never
-            met a coffee break. Auditoria grew from a simple question: could listening make research
+            met a coffee break. PaperAloud grew from a simple question: could listening make research
             easier to fit into the day, while keeping the original paper and its detail close by?
           </p>
         </div>
@@ -83,7 +83,7 @@ export default function DeveloperPage() {
             narration, and listen without losing the source—or your place in the argument.
           </p>
         </div>
-        <Link className="text-sm font-medium underline underline-offset-4" href="/about">Learn more about Auditoria</Link>
+        <Link className="text-sm font-medium underline underline-offset-4" href="/about">Learn more about PaperAloud</Link>
       </section>
     </main>
   );

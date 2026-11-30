@@ -401,12 +401,12 @@ export function Benchmark() {
           </div>
         </section>
         <div className="mt-5 flex flex-wrap gap-4">
-          <button className="primary-button" onClick={() => download("auditoria-pocket-tts-benchmark.json", JSON.stringify({ ...results, ratings }, null, 2), "application/json")}>Export JSON</button>
+          <button className="primary-button" onClick={() => download("paperaloud-pocket-tts-benchmark.json", JSON.stringify({ ...results, ratings }, null, 2), "application/json")}>Export JSON</button>
           <button className="primary-button" onClick={() => {
             const rows = results.variants.flatMap((variant) => variant.trials.map((trial) =>
               [trial.quant, trial.voice, trial.repetition, trial.requestToPlaybackMs, trial.clickToPlaybackMs ?? "", trial.firstPcmMs, trial.generationMs, trial.audioSeconds, trial.rtf, trial.interruptions, trial.interruptionMs, ratings[trial.voice].pronunciation, ratings[trial.voice].naturalness].join(","),
             ));
-            download("auditoria-pocket-tts-benchmark.csv", ["quant,voice,repetition,requestToPlaybackMs,clickToPlaybackMs,firstPcmMs,generationMs,audioSeconds,rtf,interruptions,interruptionMs,pronunciationRating,naturalnessRating", ...rows].join("\n"), "text/csv");
+            download("paperaloud-pocket-tts-benchmark.csv", ["quant,voice,repetition,requestToPlaybackMs,clickToPlaybackMs,firstPcmMs,generationMs,audioSeconds,rtf,interruptions,interruptionMs,pronunciationRating,naturalnessRating", ...rows].join("\n"), "text/csv");
           }}>Export CSV</button>
         </div>
       </section>}

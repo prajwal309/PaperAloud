@@ -108,7 +108,7 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
       <div className="mt-5 border-b border-[var(--line)] pb-5">
         <p className="eyebrow">{publication.topic}</p>
         <h1 className="mt-3 max-w-[900px] font-sans text-[28px] font-medium leading-[1.2] md:text-[36px]">{publication.title}</h1>
-        <p className="author-list mt-3" title={publication.authors.join(", ")}>{publication.authors.join(", ")}</p>
+        <p className="author-list mt-3">{publication.authors.join(", ")}</p>
       </div>
 
       {loading && (

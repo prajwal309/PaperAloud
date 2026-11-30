@@ -53,7 +53,7 @@ export async function fetchPublications(maxResults = 50): Promise<{ papers: Publ
     `&start=0&max_results=${maxResults}&sortBy=submittedDate&sortOrder=descending`;
   const response = await fetch(url, {
     next: { revalidate: 3600 },
-    headers: { "User-Agent": "Auditoria/1.0 (academic research reader)" },
+    headers: { "User-Agent": "PaperAloud/1.0 (academic research reader)" },
   });
 
   if (!response.ok) throw new Error(`arXiv returned ${response.status}`);

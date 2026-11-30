@@ -23,7 +23,7 @@ export class AudioRingOutput {
     destination: AudioNode,
     private readonly events: AudioRingEvents,
   ) {
-    this.node = new AudioWorkletNode(context, "auditoria-audio-ring", {
+    this.node = new AudioWorkletNode(context, "paperaloud-audio-ring", {
       numberOfInputs: 0,
       numberOfOutputs: 1,
       outputChannelCount: [1],

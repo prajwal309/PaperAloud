@@ -7,7 +7,6 @@ export function AuthorList({ authors }: { authors: string[] }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLSpanElement>(null);
   const [visibleCount, setVisibleCount] = useState(0);
-  const [open, setOpen] = useState(false);
   const allAuthors = authors.join(", ");
   const truncated = visibleCount < authors.length;
   const visibleAuthors = authors.slice(0, visibleCount).join(", ");
@@ -49,32 +48,10 @@ export function AuthorList({ authors }: { authors: string[] }) {
   return (
     <div ref={containerRef} className="author-list-container mt-2">
       <span ref={measureRef} className="author-list-measure" aria-hidden="true" />
-      {truncated ? (
-        <div
-          className="author-list-trigger"
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setOpen(false);
-          }}
-        >
-          <button
-            type="button"
-            className="author-list-button"
-            aria-label={`Authors: ${allAuthors}`}
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-          >
-            {visibleAuthors && `${visibleAuthors}, `}<i>et al.</i>
-          </button>
-          <span className="author-list-popover" data-open={open} aria-hidden="true">
-            {allAuthors}
-          </span>
-        </div>
-      ) : (
-        <span className="author-list-text">{allAuthors}</span>
-      )}
+      <span className="sr-only">{allAuthors}</span>
+      <span className="author-list-text" aria-hidden="true">
+        {truncated ? <>{visibleAuthors && `${visibleAuthors}, `}<i>et al.</i></> : allAuthors}
+      </span>
     </div>
   );
 }

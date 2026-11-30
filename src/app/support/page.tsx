@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight, BookOpen, Headphones, Sparkles } from "lucide-react";
 
-export const metadata = { title: "Support Auditoria" };
+export const metadata = { title: "Support PaperAloud" };
 
 const priorities = [
   {
@@ -24,7 +24,7 @@ const priorities = [
 const fundingLevels = [
   {
     amount: "$100",
-    title: "Keep Auditoria available",
+    title: "Keep PaperAloud available",
     steps: [
       "Review domain, hosting, and model-delivery needs.",
       "Prioritize essential maintenance and reliability fixes.",
@@ -67,7 +67,7 @@ export default function SupportPage() {
               Help make the world of research easier to hear.
             </h1>
             <p className="mt-5 max-w-2xl text-base leading-7 text-[var(--muted)]">
-              Auditoria is being built to make academic knowledge more approachable through
+              PaperAloud is being built to make academic knowledge more approachable through
               discovery and audio. If you believe in that vision, your support can help it grow.
             </p>
           </div>
@@ -75,7 +75,7 @@ export default function SupportPage() {
             <p className="eyebrow">Support status</p>
             <p className="mt-3 font-sans text-xl font-medium text-[var(--burgundy)]">Contributions are coming soon</p>
             <p className="mt-2 text-sm leading-6 text-[var(--muted)]">
-              If Auditoria helps you explore or keep up with research, you can contribute any
+              If PaperAloud helps you explore or keep up with research, you can contribute any
               amount toward its continued development.
             </p>
             <a
@@ -87,7 +87,7 @@ export default function SupportPage() {
               Buy Me a Coffee <ArrowUpRight size={15} />
             </a>
             <p className="mt-3 text-xs leading-5 text-[var(--muted)]">
-              Contributions are voluntary. Auditoria’s core features will remain free to use.
+              Contributions are voluntary. PaperAloud’s core features will remain free to use.
             </p>
           </aside>
         </div>
@@ -129,7 +129,7 @@ export default function SupportPage() {
           ))}
         </div>
         <p className="mt-4 text-xs leading-5 text-[var(--muted)]">
-          The dollar figures are cumulative targets. Core access to Auditoria is intended to remain free.
+          The dollar figures are cumulative targets. Core access to PaperAloud is intended to remain free.
         </p>
       </section>
 
@@ -146,8 +146,8 @@ export default function SupportPage() {
             <p className="mt-2 text-sm leading-6 text-[var(--muted)]">Support goes toward keeping the service available, improving scientific speech, and making listening more accessible.</p>
           </div>
           <div>
-            <h3 className="font-medium text-[var(--burgundy)]">3. Share Auditoria</h3>
-            <p className="mt-2 text-sm leading-6 text-[var(--muted)]">If contributing is not right for you, introduce Auditoria to a colleague, lab, or reading group.</p>
+            <h3 className="font-medium text-[var(--burgundy)]">3. Share PaperAloud</h3>
+            <p className="mt-2 text-sm leading-6 text-[var(--muted)]">If contributing is not right for you, introduce PaperAloud to a colleague, lab, or reading group.</p>
           </div>
         </div>
       </section>
@@ -155,7 +155,7 @@ export default function SupportPage() {
       <section className="flex flex-col gap-4 border-t border-[var(--line)] py-7 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="font-sans text-xl font-medium text-[var(--burgundy)]">For now, pass the idea along.</h2>
-          <p className="mt-2 text-sm leading-6 text-[var(--muted)]">Discover research or meet the developer behind Auditoria.</p>
+          <p className="mt-2 text-sm leading-6 text-[var(--muted)]">Discover research or meet the developer behind PaperAloud.</p>
         </div>
         <div className="flex flex-wrap gap-4 text-sm">
           <Link href="/discover" className="inline-flex items-center gap-1 underline underline-offset-4">

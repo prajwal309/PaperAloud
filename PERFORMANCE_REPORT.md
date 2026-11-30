@@ -1,8 +1,8 @@
-# Auditoria Pocket TTS performance report
+# PaperAloud Pocket TTS performance report
 
 ## Summary
 
-Auditoria retains its paper discovery, upload/extraction, scientific narration preparation, local library, chapters, and player interface. Kokoro has been removed. The browser now uses `phonon-tts` 0.8.0, a community WASM/WebGPU browser implementation of the Phonon model family, which is built on Pocket TTS.
+PaperAloud retains its paper discovery, upload/extraction, scientific narration preparation, local library, chapters, and player interface. Kokoro has been removed. The browser now uses `phonon-tts` 0.8.0, a community WASM/WebGPU browser implementation of the Phonon model family, which is built on Pocket TTS.
 
 This is not a measured performance claim: no target browser/device audio run was available while implementing the app. Use `/benchmark` to collect device-specific results before comparing against the targets below. The benchmark exports repeated-trial JSON/CSV and reports median, population standard deviation, and p95.
 
@@ -50,7 +50,7 @@ Memory reporting is incomplete by design: browser APIs do not expose all WASM li
 - Phonon supports English normalization for numbers, symbols, and abbreviations. The existing scientific text normalization remains in place, but equation and specialist-term pronunciations still need human review.
 - The benchmark presents technical notation, numerical values, units, and abbreviations and asks listeners to rate pronunciation and naturalness. Those ratings are subjective; there is no automated pronunciation transcription score.
 - The runtime uses its supported sentence-aligned text chunking, so prosody may reset at long-text chunk boundaries. Chapter navigation and seeking into uncached narration may require generating and discarding preceding PCM in the current segment.
-- WebGPU may be slower or unavailable on a given device. `device: "auto"` selects it only when usable and otherwise falls back to WASM/CPU. CPU threading is limited when a deployment is not cross-origin isolated; Auditoria does not add COOP/COEP headers because they could restrict cross-origin paper/PDF resources.
+- WebGPU may be slower or unavailable on a given device. `device: "auto"` selects it only when usable and otherwise falls back to WASM/CPU. CPU threading is limited when a deployment is not cross-origin isolated; PaperAloud does not add COOP/COEP headers because they could restrict cross-origin paper/PDF resources.
 - Safari/iOS lack WebAssembly Relaxed SIMD in the documented runtime and use its slower SIMD-compatible path. The runtime requires WebAssembly SIMD. AudioWorklet and WebGPU availability varies by browser and device.
 - Browser-reported JS heap omits some model and GPU memory. Mobile memory pressure, device thermals, and concurrent tabs can affect latency and interruptions.
 
@@ -62,7 +62,7 @@ Memory reporting is incomplete by design: browser APIs do not expose all WASM li
 - Summary generation uses the full accessible paper through ordered map/reduce passes. It then writes the six required sections sequentially and sends each finished section to the existing streaming speech player, so narration can start while later summary sections are still being composed. Evidence reading/condensation must finish before the first summary section is produced, so first audio may still be delayed on long papers or slower devices.
 - Full Narration and Research Summary have separate in-memory progress checkpoints and mode-specific persistent audio-cache keys. Prepared narration and generated summary text use separate bounded in-memory caches; the model itself is cached by the browser runtime. This adds no server inference, paid API, or change to the existing database schema.
 - The compact model can omit context or produce unsupported claims despite evidence-grounded prompts. The summary is explicitly labeled AI-generated, numerical claims and limitations require source verification, and the 3–5 minute duration is an estimate rather than a guarantee. Scientific summary quality, generation latency, and model peak memory have not been experimentally measured in this project.
-- To override the default compatible model, set `NEXT_PUBLIC_AUDITORIA_SUMMARY_MODEL_ID` and `NEXT_PUBLIC_AUDITORIA_SUMMARY_MODEL_REVISION` at build time. The selected repository must provide Transformers.js-compatible text-to-text q4 ONNX assets and an acceptable license. The summary model is not downloaded until the user selects Research Summary and presses Listen.
+- To override the default compatible model, set `NEXT_PUBLIC_PAPERALOUND_SUMMARY_MODEL_ID` and `NEXT_PUBLIC_PAPERALOUND_SUMMARY_MODEL_REVISION` at build time. The selected repository must provide Transformers.js-compatible text-to-text q4 ONNX assets and an acceptable license. The summary model is not downloaded until the user selects Research Summary and presses Listen.
 
 ## Vercel deployment
 
