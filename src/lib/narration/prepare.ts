@@ -89,15 +89,20 @@ function splitParagraph(text: string, limit = 600): string[] {
 
 export function prepareNarration(document: ScientificDocument, options: NarrationOptions): NarrationDocument {
   const sections: NarrationSection[] = [];
-  const sourceSections: { section: DocumentSection; kind: SectionKind }[] = [];
+  const sourceSections: { section: DocumentSection; kind: SectionKind; level: number; chapter: { id: string; title: string; kind: SectionKind } }[] = [];
   const seenSections = new Set<string>();
-  const addSection = (section: DocumentSection, parent: SectionKind = "other") => {
+  const hierarchy: { level: number; chapter: { id: string; title: string; kind: SectionKind } }[] = [];
+  const addSection = (section: DocumentSection, parent: SectionKind = "other", parentLevel?: number) => {
     if (seenSections.has(section.id)) return;
     seenSections.add(section.id);
     if (shouldOmitSection(section.title)) return;
     const kind = classifySection(section.title, parent);
-    sourceSections.push({ section, kind });
-    section.subsections.forEach((child) => addSection(child, kind));
+    const level = parentLevel === undefined ? section.level : Math.max(section.level, parentLevel + 1);
+    while (hierarchy.length && hierarchy[hierarchy.length - 1].level >= level) hierarchy.pop();
+    const chapter = hierarchy[0]?.chapter ?? { id: section.id, title: section.title, kind };
+    hierarchy.push({ level, chapter });
+    sourceSections.push({ section, kind, level, chapter });
+    section.subsections.forEach((child) => addSection(child, kind, level));
   };
   document.sections.forEach((section) => addSection(section));
   document.appendices.forEach((section) => addSection(section));
@@ -145,6 +150,7 @@ export function prepareNarration(document: ScientificDocument, options: Narratio
     for (const paragraph of items) {
       const previous = joined.at(-1);
       if (previous && previous.sourcePage !== undefined && previous.sourcePage === paragraph.sourcePage &&
+          !previous.narrationText && !paragraph.narrationText &&
           !pageBoundaries.has(paragraph.id) && canRepairBrokenWord(previous.text, paragraph.text)) {
         previous.text += `\n${paragraph.text}`;
         previous.sourceIds.push(paragraph.id);
@@ -153,7 +159,7 @@ export function prepareNarration(document: ScientificDocument, options: Narratio
       }
     }
     return joined.flatMap((paragraph) => {
-    const trimmed = paragraph.text.trim();
+    const trimmed = paragraph.text.trim() || paragraph.narrationText?.trim() || "";
     const contentKey = trimmed.replace(/\s+/g, " ").toLowerCase();
     const tableRow = paragraph.sourcePage !== undefined &&
       tablePages.has(paragraph.sourcePage) && isLikelyTableRow(trimmed);
@@ -174,14 +180,14 @@ export function prepareNarration(document: ScientificDocument, options: Narratio
     if (paragraph.sourcePage !== undefined) pages.add(paragraph.sourcePage);
     contentPages.set(contentKey, pages);
     seenContent.add(trimmed);
-    return splitParagraph(paragraph.text).map((originalText, index) => {
-      const normalized = normalizeScientificText(originalText, removeCitations ? document.citations : [], paragraph.id);
+    return splitParagraph(paragraph.narrationText ?? paragraph.text).map((text, index) => {
+      const normalized = normalizeScientificText(text, removeCitations ? document.citations : [], paragraph.id);
       return {
         id: `${paragraph.id}-segment-${index + 1}`,
         sourceId: paragraph.id,
         sourceIds: paragraph.sourceIds,
         sourcePage: paragraph.sourcePage,
-        originalText,
+        originalText: paragraph.narrationText ? paragraph.text : text,
         narrationText: normalized.text,
         warnings: normalized.warnings,
       };
@@ -198,11 +204,13 @@ export function prepareNarration(document: ScientificDocument, options: Narratio
     });
   }
 
-  for (const { section, kind } of sourceSections) {
+  for (const [index, { section, kind, level, chapter }] of sourceSections.entries()) {
     if ((kind === "references" && !options.includeReferences) ||
         (kind === "acknowledgments" && !options.includeAcknowledgments)) continue;
     const segments = makeSegments(section.paragraphs, kind !== "references");
-    if (segments.length) sections.push({ id: section.id, title: section.title, kind, segments });
+    if (segments.length || (sourceSections[index + 1]?.level ?? 0) > level) {
+      sections.push({ id: section.id, title: section.title, kind, chapter, segments });
+    }
   }
 
   if (options.includeReferences) {
@@ -241,7 +249,7 @@ export function prepareNarration(document: ScientificDocument, options: Narratio
     }
   }
 
-  const sourceText = paragraphs.map((paragraph) => paragraph.text).join("\n");
+  const sourceText = paragraphs.map((paragraph) => `${paragraph.text}\n${paragraph.narrationText ?? ""}`).join("\n");
   const unplaced = document.mathExpressions
     .map((expression, index) => ({ id: `${document.id}-expression-${index + 1}`, text: expression.trim() }))
     .filter((expression) => expression.text && !sourceText.includes(expression.text));
@@ -250,10 +258,12 @@ export function prepareNarration(document: ScientificDocument, options: Narratio
       code: "unplaced-expression",
       message: "Some extracted equations could not be located in the text. Review their placement in the original document.",
     });
+    const previous = sections.at(-1);
     sections.push({
       id: `${document.id}-unplaced-expressions`,
       title: "Equations requiring review",
       kind: "other",
+      chapter: previous?.chapter ?? (previous && { id: previous.id, title: previous.title, kind: previous.kind }),
       segments: makeSegments(unplaced, false).map((segment) => ({
         ...segment,
         warnings: [...segment.warnings, {

@@ -23,7 +23,7 @@ function openDatabase(): Promise<IDBDatabase> {
 }
 
 export async function audioKey(documentId: string, version: string, segmentId: string, text: string, voice: Narrator, mode = "full"): Promise<string> {
-  const data = JSON.stringify([documentId, version, mode, segmentId, text, NORMALIZATION_VERSION, MODEL_ID, MODEL_REVISION, MODEL_DTYPE, SPEECH_PIPELINE_VERSION, VOICES[voice], 1]);
+  const data = JSON.stringify([documentId, version, mode, ...(mode === "conclusion" ? ["conclusion-boundaries-v2"] : []), segmentId, text, NORMALIZATION_VERSION, MODEL_ID, MODEL_REVISION, MODEL_DTYPE, SPEECH_PIPELINE_VERSION, VOICES[voice], 1]);
   const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data));
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }

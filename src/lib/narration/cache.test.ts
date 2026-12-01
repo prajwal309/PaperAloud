@@ -63,5 +63,8 @@ describe("narration result cache", () => {
     first.sections[0].paragraphs[0].text = "Changed source text.";
     expect(narrationCacheKey(first, options)).not.toBe(originalKey);
     expect(narrationCacheKey(fixture(), { ...options, includeReferences: true })).not.toBe(originalKey);
+    const changedLevel = fixture();
+    changedLevel.sections[0].level = 2;
+    expect(narrationCacheKey(changedLevel, options)).not.toBe(originalKey);
   });
 });

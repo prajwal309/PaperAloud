@@ -5,7 +5,8 @@ export default async function Home() {
   let feed;
   try {
     feed = await fetchPublications(50);
-  } catch {
+  } catch (error) {
+    console.error("Could not load arXiv research feed", error);
     feed = null;
   }
   if (!feed) {
@@ -21,20 +22,11 @@ export default async function Home() {
   }
   const { papers, updatedAt } = feed;
   return (
-    <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-9 lg:px-8">
-        <section className="mb-9 flex flex-col justify-between gap-5 border-b border-[var(--line)] pb-7 sm:flex-row sm:items-end">
-          <div>
-            <h1 className="font-sans text-[30px] leading-none tracking-[-0.02em]">PaperAloud</h1>
-            <p className="mt-2 text-[15px] italic text-[var(--muted)]">Knowledge beyond the written word.</p>
-          </div>
-          <p className="max-w-xs text-sm leading-6 text-[var(--muted)]">
-            Discover, listen to, and explore the latest scientific research.
-          </p>
-        </section>
+    <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-7 lg:px-8">
         <div className="mb-5 flex items-end justify-between">
-          <h2 className="text-xl font-medium tracking-[-0.02em]">Latest in Exoplanet Research</h2>
+          <h1 className="text-xl font-medium tracking-[-0.02em]">Latest in Exoplanet Research</h1>
           <p className="hidden text-xs text-[var(--muted)] sm:block">
-            Feed updated {new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(new Date(updatedAt))}
+            Feed updated {new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York", timeZoneName: "short" }).format(new Date(updatedAt))}
           </p>
         </div>
         <ResearchList papers={papers} />

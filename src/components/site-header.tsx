@@ -22,10 +22,13 @@ export function SiteHeader() {
   return (
     <>
       <header className="border-b border-[var(--line)] bg-[var(--paper)]">
-        <div className="mx-auto flex h-16 max-w-[1180px] items-center justify-between px-5 lg:px-8">
-          <Link href="/" className="wordmark" aria-label="PaperAloud home">
-            PaperAloud
-          </Link>
+        <div className="mx-auto flex h-[72px] max-w-[1180px] items-center justify-between px-5 lg:px-8">
+          <div className="flex flex-col items-start">
+            <Link href="/" className="wordmark leading-none" aria-label="PaperAloud home">
+              PaperAloud
+            </Link>
+            <span className="mt-1 text-[11px] font-normal leading-none text-[var(--muted)]">Listen to research.</span>
+          </div>
           <nav className="hidden items-center gap-5 text-[13px] lg:gap-7 lg:text-sm md:flex" aria-label="Primary navigation">
             {navigation.map((item) => (
               <Link key={item.href} className={`nav-link ${active(item.href) ? "active" : ""}`} href={item.href}>

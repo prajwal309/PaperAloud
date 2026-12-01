@@ -1,4 +1,4 @@
-export type ExtractionAdapter = "arxiv-html" | "pdfjs" | "manual-pdf";
+export type ExtractionAdapter = "arxiv-metadata" | "arxiv-html" | "pdfjs" | "manual-pdf";
 
 export type DocumentWarning = {
   code:
@@ -14,6 +14,7 @@ export type DocumentWarning = {
 export type DocumentParagraph = {
   id: string;
   text: string;
+  narrationText?: string;
   sourcePage?: number;
   sourceElement?: string;
 };
@@ -49,6 +50,7 @@ export type DocumentMetadata = {
   title: string;
   authors: string[];
   affiliations: string[];
+  firstAuthorAffiliation?: string;
   abstract: string;
 };
 
@@ -58,6 +60,8 @@ export type ScientificDocument = {
   metadata: DocumentMetadata;
   originalSource: string;
   sections: DocumentSection[];
+  conclusionSections?: DocumentSection[];
+  mathMarkupVersion?: number;
   figures: DocumentFigure[];
   tables: DocumentTable[];
   references: DocumentParagraph[];

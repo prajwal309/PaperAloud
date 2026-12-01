@@ -6,9 +6,105 @@ import type {
   ScientificDocument,
 } from "./document-schema";
 import type { Publication } from "./research";
-import { isConclusionHeading, normalizeSectionHeading } from "./narration/headings";
+import { isConclusionHeading, isConclusionStopHeading, normalizeSectionHeading } from "./narration/headings";
 
-type TextItem = { str: string; hasEOL?: boolean; transform?: number[] };
+type TextItem = { str: string; hasEOL?: boolean; transform?: number[]; width?: number };
+
+type PositionedLine = { y: number; items: TextItem[] };
+
+function conclusionLines(items: TextItem[], pageWidth: number): { lines: string[]; reliable: boolean } {
+  const textItems = items.filter((item) => item.str?.trim());
+  if (!Number.isFinite(pageWidth) || pageWidth <= 0 || textItems.some((item) =>
+    !item.transform || !Number.isFinite(item.transform[4]) || !Number.isFinite(item.transform[5]) ||
+    item.width === undefined || !Number.isFinite(item.width),
+  )) return { lines: [], reliable: false };
+  const rows = new Map<number, TextItem[]>();
+  for (const item of textItems) {
+    const y = Math.round(item.transform![5]);
+    const row = rows.get(y) ?? [];
+    row.push(item);
+    rows.set(y, row);
+  }
+  const ordered: PositionedLine[] = [...rows].sort(([a], [b]) => b - a)
+    .map(([y, row]) => ({ y, items: row.sort((a, b) => a.transform![4] - b.transform![4]) }));
+  const middle = pageWidth / 2;
+  const paired = ordered.filter(({ items: row }) => {
+    const left = row.filter((item) => item.transform![4] < middle);
+    const right = row.filter((item) => item.transform![4] >= middle);
+    return left.length > 0 && right.length > 0 &&
+      Math.max(...left.map((item) => item.transform![4] + item.width!)) + pageWidth * 0.035 <= right[0].transform![4];
+  });
+  const text = (row: TextItem[]) => row.map((item) => item.str).join(" ").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim();
+  if (!paired.length) {
+    const rightOnly = ordered.filter(({ items: row }) => row.every((item) => item.transform![4] >= middle)).length;
+    const leftOnly = ordered.filter(({ items: row }) => row.every((item) => item.transform![4] + item.width! < middle)).length;
+    return { lines: ordered.map(({ items: row }) => text(row)).filter(Boolean), reliable: !(rightOnly >= 2 && leftOnly >= 2) };
+  }
+  if (paired.length < 2) return { lines: ordered.map(({ items: row }) => text(row)).filter(Boolean), reliable: false };
+
+  const firstPairedY = paired[0].y;
+  const header: string[] = [];
+  const left: string[] = [];
+  const right: string[] = [];
+  let reliable = true;
+  for (const row of ordered) {
+    const spanning = row.items.some((item) => item.transform![4] < middle && item.transform![4] + item.width! > middle);
+    if (spanning && row.y > firstPairedY) {
+      header.push(text(row.items));
+      continue;
+    }
+    if (spanning) reliable = false;
+    const leftText = text(row.items.filter((item) => item.transform![4] < middle));
+    const rightText = text(row.items.filter((item) => item.transform![4] >= middle));
+    if (leftText) left.push(leftText);
+    if (rightText) right.push(rightText);
+  }
+  return { lines: [...header, ...left, ...right], reliable };
+}
+
+function pdfConclusionStructure(pages: { lines: string[]; reliable: boolean }[]): DocumentSection[] {
+  const sections: DocumentSection[] = [];
+  let current: DocumentSection | undefined;
+  let activeLevel: number | undefined;
+  let unsafe = false;
+  let finished = false;
+  let found = false;
+  pages.forEach(({ lines, reliable }, pageIndex) => {
+    if (!reliable && activeLevel !== undefined) unsafe = true;
+    for (const [index, line] of lines.entries()) {
+      const stop = isConclusionStopHeading(line) &&
+        (!/^appendix\b/i.test(normalizeSectionHeading(line)) ||
+          /^appendix(?:\s+[a-z0-9]+)?(?:\s*[:—–.-]\s*\S.*)?$/i.test(normalizeSectionHeading(line)) ||
+          /^appendix\s+[A-Z0-9]+\s+[A-Z][^.!?]*$/.test(normalizeSectionHeading(line)));
+      if (isConclusionHeading(line) || stop || isPdfSectionHeading(line)) {
+        const sectionNumber = line.match(/^\d+(?:\.\d+)*/)?.[0];
+        const level = sectionNumber ? sectionNumber.split(".").length : 1;
+        if (activeLevel !== undefined && (stop || level <= activeLevel)) {
+          activeLevel = undefined;
+          finished = true;
+        }
+        current = {
+          id: `conclusion-pdf-section-${sections.length}`,
+          title: line,
+          level,
+          paragraphs: [],
+          subsections: [],
+          sourcePage: pageIndex + 1,
+        };
+        sections.push(current);
+        if (!found && isConclusionHeading(line)) {
+          activeLevel = level;
+          found = true;
+        }
+      } else if (current) {
+        current.paragraphs.push({ id: `conclusion-pdf-p-${pageIndex}-${index}`, text: line, sourcePage: pageIndex + 1 });
+      }
+      if (activeLevel !== undefined && !reliable) unsafe = true;
+    }
+    if (!reliable && activeLevel !== undefined) unsafe = true;
+  });
+  return unsafe || !finished ? [] : sections;
+}
 
 export function isPdfSectionHeading(line: string): boolean {
   return isConclusionHeading(line) ||
@@ -32,6 +128,7 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
   const sections: DocumentSection[] = [];
   const figures: DocumentFigure[] = [];
   const tables: DocumentTable[] = [];
+  const conclusionPages: { lines: string[]; reliable: boolean }[] = [];
   let ambiguous = false;
   let scannedPages = 0;
 
@@ -39,6 +136,7 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
     const page = await pdf.getPage(pageNumber);
     const text = await page.getTextContent();
     const items = text.items as TextItem[];
+    conclusionPages.push(conclusionLines(items, page.getViewport({ scale: 1 }).width));
     const lineGroups = new Map<string, string[]>();
 
     for (const item of items) {
@@ -67,18 +165,26 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
 
     for (let index = 0; index < lines.length; index += 1) {
       const line = lines[index];
-      const heading = isPdfSectionHeading(line);
+      const inlineAbstract = line.match(/^abstract\s*(?:[—–:]|[.-]\s+)\s*(\S.*)$/i);
+      const heading = Boolean(inlineAbstract) || isPdfSectionHeading(line);
       if (heading) {
         const sectionNumber = line.match(/^\d+(?:\.\d+)*/)?.[0];
         currentSection = {
           id: `section-${sections.length + 1}`,
-          title: line,
+          title: inlineAbstract ? "Abstract" : line,
           level: sectionNumber ? sectionNumber.split(".").length : 1,
           paragraphs: [],
           subsections: [],
           sourcePage: pageNumber,
         };
         sections.push(currentSection);
+        if (inlineAbstract) {
+          currentSection.paragraphs.push({
+            id: `p-${pageNumber}-${index + 1}`,
+            text: inlineAbstract[1],
+            sourcePage: pageNumber,
+          });
+        }
       } else {
         const paragraph: DocumentParagraph = {
           id: `p-${pageNumber}-${index + 1}`,
@@ -131,10 +237,12 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
       title: publication.title,
       authors: publication.authors,
       affiliations: [],
+      firstAuthorAffiliation: publication.firstAuthorAffiliation,
       abstract: publication.abstract,
     },
     originalSource: publication.pdfUrl,
     sections,
+    conclusionSections: pdfConclusionStructure(conclusionPages),
     figures,
     tables,
     references: referencesIndex >= 0 ? sections[referencesIndex].paragraphs : [],

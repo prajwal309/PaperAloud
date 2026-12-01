@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
 import { fetchPublication } from "@/lib/research";
+import { formatListingDate } from "@/lib/listing-dates";
 import { notFound } from "next/navigation";
 
 export const instant = false;
@@ -23,7 +24,7 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
       <h1 className="mt-4 font-sans text-[32px] leading-[1.15] tracking-[-0.025em] md:text-[42px]">{paper.title}</h1>
       <p className="mt-5 text-sm leading-7 text-[var(--muted)]">{paper.authors.join(", ")}</p>
       <div className="mt-6 flex items-center gap-5 border-y border-[var(--line)] py-4 text-xs text-[var(--muted)]">
-        <time dateTime={paper.submitted}>{new Intl.DateTimeFormat("en-US", { dateStyle: "long" }).format(new Date(paper.submitted))}</time>
+        <time dateTime={paper.listingDate}>{paper.listingDate ? formatListingDate(paper.listingDate, "long") : "Listing date unavailable"}</time>
         <span>arXiv:{paper.arxivId}</span>
         <a className="ml-auto inline-flex items-center gap-1 text-[var(--ink)]" href={paper.absUrl} target="_blank" rel="noreferrer">
           View on arXiv <ExternalLink size={13} />

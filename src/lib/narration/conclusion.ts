@@ -1,70 +1,51 @@
 import type { DocumentSection, ScientificDocument } from "../document-schema";
-import type { NarrationDocument, NarrationSection } from "./types";
-import { isConclusionHeading, normalizeSectionHeading } from "./headings";
+import type { NarrationDocument } from "./types";
+import { isConclusionHeading, isConclusionStopHeading } from "./headings";
 import { prepareNarration } from "./prepare";
-
-export type ConclusionSource = "conclusion" | "abstract" | "unavailable";
 
 export type ConclusionNarration = {
   narration: NarrationDocument;
-  source: ConclusionSource;
+  source: "conclusion" | "unavailable";
 };
 
-function isExcludedContainer(title: string): boolean {
-  const heading = normalizeSectionHeading(title).toLowerCase();
-  return /^(?:appendix|appendices|references?|bibliography|acknowledg(?:e)?ments?|supplement(?:al|ary)?(?:\b|$))/.test(heading);
-}
-
-function sectionIds(sections: DocumentSection[]): { eligible: Set<string>; conclusion: Set<string> } {
-  const eligible = new Set<string>();
-  const conclusion = new Set<string>();
-  const stack: { level: number; excluded: boolean; inConclusion: boolean }[] = [];
+function selectConclusion(sections: DocumentSection[]): DocumentSection[] {
+  const selected: DocumentSection[] = [];
+  const stack: { level: number; excluded: boolean }[] = [];
+  let conclusionLevel: number | undefined;
+  let finished = false;
   const visit = (section: DocumentSection) => {
     while (stack.length && stack[stack.length - 1].level >= section.level) stack.pop();
-    const parent = stack.at(-1);
-    const excluded = (parent?.excluded ?? false) || isExcludedContainer(section.title);
-    const inConclusion = !excluded && ((parent?.inConclusion ?? false) || isConclusionHeading(section.title));
-    if (!excluded) eligible.add(section.id);
-    if (inConclusion) conclusion.add(section.id);
-    stack.push({ level: section.level, excluded, inConclusion });
+    const stop = isConclusionStopHeading(section.title);
+    const excluded = stop || (stack.at(-1)?.excluded ?? false);
+    if (stop && conclusionLevel === undefined) finished = true;
+    if (conclusionLevel !== undefined && (stop || section.level <= conclusionLevel)) finished = true;
+    if (!finished && conclusionLevel === undefined && !excluded && isConclusionHeading(section.title)) {
+      conclusionLevel = section.level;
+    }
+    if (!finished && conclusionLevel !== undefined && !excluded) {
+      selected.push({ ...section, subsections: [] });
+    }
+    stack.push({ level: section.level, excluded });
     section.subsections.forEach(visit);
   };
   sections.forEach(visit);
-  return { eligible, conclusion };
+  return selected;
 }
 
-function hasNarratableText(section: NarrationSection): boolean {
-  return section.segments.some((segment) => segment.narrationText.trim().length > 0);
-}
-
-function conclusionSections(
-  prepared: NarrationDocument,
-  conclusionIds: ReadonlySet<string>,
-): NarrationSection[] {
-  return prepared.sections
-    .filter((section) => conclusionIds.has(section.id) && hasNarratableText(section))
-    .map((section) => ({
-      ...section,
-      kind: isConclusionHeading(section.title) ? "conclusions" : section.kind,
-      speakHeading: true,
-    }));
-}
-
-function abstractFallback(
-  document: ScientificDocument,
-  prepared: NarrationDocument,
-  allowedIds: ReadonlySet<string>,
-): NarrationSection | undefined {
-  const existing = prepared.sections.find((section) =>
-    section.kind === "abstract" &&
-    (allowedIds.has(section.id) || section.id === `${document.id}-abstract`) &&
-    hasNarratableText(section),
-  );
-  if (existing) return { ...existing, speakHeading: true };
-
-  if (!document.metadata.abstract.trim()) return undefined;
-  const abstractOnly = prepareNarration(
-    { ...document, sections: [], appendices: [], figures: [], tables: [], references: [] },
+export function extractConclusionNarration(document: ScientificDocument): ConclusionNarration {
+  const sections = selectConclusion(document.conclusionSections ?? []);
+  const prepared = prepareNarration(
+    {
+      ...document,
+      metadata: { ...document.metadata, abstract: "" },
+      sections,
+      appendices: [],
+      figures: [],
+      tables: [],
+      references: [],
+      footnotes: [],
+      mathExpressions: [],
+    },
     {
       includeReferences: false,
       includeAcknowledgments: false,
@@ -73,37 +54,13 @@ function abstractFallback(
       includeTableRows: false,
     },
   );
-  return abstractOnly.sections.find((section) => section.kind === "abstract" && hasNarratableText(section));
-}
-
-export function extractConclusionNarration(
-  document: ScientificDocument,
-  prepared: NarrationDocument,
-): ConclusionNarration {
-  const ids = sectionIds(document.sections);
-  const conclusions = conclusionSections(prepared, ids.conclusion);
-  const sections = conclusions.length
-    ? conclusions
-    : [abstractFallback(document, prepared, ids.eligible)].filter(
-        (section): section is NarrationSection => section !== undefined,
-      );
-  const source: ConclusionSource = conclusions.length
-    ? "conclusion"
-    : sections.length
-      ? "abstract"
-      : "unavailable";
-  const fallbackWarning = source === "abstract"
-    ? [{
-        code: "extraction-warning" as const,
-        message: "No conclusion section was found; playing the abstract instead.",
-      }]
-    : [];
+  const narration = {
+    ...prepared,
+    documentId: `${document.id}:conclusion`,
+    sections: prepared.sections.map((section) => ({ ...section, speakHeading: true })),
+  };
   return {
-    source,
-    narration: {
-      documentId: `${document.id}:conclusion`,
-      sections,
-      warnings: [...prepared.warnings, ...fallbackWarning],
-    },
+    source: narration.sections.some((section) => section.segments.length) ? "conclusion" : "unavailable",
+    narration,
   };
 }

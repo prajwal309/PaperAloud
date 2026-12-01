@@ -7,7 +7,7 @@ import { SpeechPlayerProvider } from "@/components/speech-player";
 
 export const metadata: Metadata = {
   title: {
-    default: "PaperAloud — Knowledge beyond the written word.",
+    default: "PaperAloud — Listen to research.",
     template: "%s — PaperAloud",
   },
   applicationName: "PaperAloud",
@@ -18,9 +18,10 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
+  // Browser extensions can add body attributes before hydration.
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col">
+      <body className="min-h-full flex flex-col" suppressHydrationWarning>
         <SpeechPlayerProvider>
           <SiteHeader />
           {children}

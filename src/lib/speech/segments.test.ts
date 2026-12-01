@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { speechSegments } from "./segments";
+import { spokenSectionHeading } from "../narration/headings";
 import type { NarrationDocument } from "../narration/types";
 
 describe("speech segments", () => {
@@ -38,8 +39,8 @@ describe("speech segments", () => {
       }],
     };
     const [segment] = speechSegments(doc);
-    expect(segment.sectionTitle).toBe("Section 2 point 3, MATERIALS AND METHODS");
-    expect(segment.text).toBe("Section 2 point 3, MATERIALS AND METHODS. We measured the samples.");
+    expect(segment.sectionTitle).toBe("Section 2 point 3: MATERIALS AND METHODS");
+    expect(segment.text).toBe("Section 2 point 3: MATERIALS AND METHODS. We measured the samples.");
   });
 
   it("cleans LaTeX markup from numbered headings without changing their meaning", () => {
@@ -55,9 +56,14 @@ describe("speech segments", () => {
       }],
     };
     const [segment] = speechSegments(doc);
-    expect(segment.text).toBe("Section 3 point 2, Atmospheric Retrieval. We retrieve the atmospheric spectrum.");
+    expect(segment.text).toBe("Section 3 point 2: Atmospheric Retrieval. We retrieve the atmospheric spectrum.");
     expect(segment.text).not.toMatch(/[\\$]/);
   });
+
+  it.each(["1 Introduction", "1: Introduction", "1. Introduction", "I. Introduction"])(
+    "formats numbered heading %s with a single colon",
+    (heading) => expect(spokenSectionHeading(heading, "introduction")).toBe("Section 1: Introduction"),
+  );
 
   it("can omit headings from narration while retaining section metadata", () => {
     const doc: NarrationDocument = {

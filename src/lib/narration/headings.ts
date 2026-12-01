@@ -31,9 +31,14 @@ function stripMarkup(title: string): string {
 
 export function normalizeSectionHeading(title: string): string {
   return stripMarkup(title)
-    .replace(/^\s*(?:(?:\d+(?:\.\d+)*\.?)|(?:[IVXLCDM]+(?:[.)]|\s+)))\s*/i, "")
+    .replace(/^\s*(?:(?:\d+(?:\.\d+)*[.:]?)|(?:[IVXLCDM]+(?:[.):]|\s+)))\s*/i, "")
     .replace(/[:.]+\s*$/, "")
     .trim();
+}
+
+export function isConclusionStopHeading(title: string): boolean {
+  const heading = normalizeSectionHeading(title);
+  return /^(?:appendix(?:\s+[a-z0-9]+)?(?:\b.*)?|appendices|acknowledg(?:e)?ments?|references?|bibliography|supplement(?:al|ary)(?:\s+(?:information|materials?))?|(?:data|code)(?:\s+and\s+(?:data|code))?\s+availability(?:\s+statement)?|author\s+contributions?|funding(?:\s+statement)?|conflicts?\s+of\s+interest|competing\s+interests?)$/i.test(heading);
 }
 
 export function isConclusionHeading(title: string): boolean {
@@ -57,7 +62,7 @@ function romanToArabic(value: string): number | undefined {
 export function spokenSectionHeading(title: string, kind: SectionKind): string {
   const cleaned = stripMarkup(title);
   const numbered = cleaned.match(/^\s*(\d+(?:\.\d+)*\.?|[IVXLCDM]+(?:[.)]|(?=\s)))\s*(.*?)\s*$/i);
-  const body = numbered ? numbered[2] : cleaned;
+  const body = numbered ? numbered[2].replace(/^:\s*/, "") : cleaned;
   const meaningfulBody = body.replace(/[:.]+\s*$/, "").trim();
   const fallback = CANONICAL_HEADINGS[kind] ?? "Section";
   const heading = meaningfulBody || fallback;
@@ -67,5 +72,5 @@ export function spokenSectionHeading(title: string, kind: SectionKind): string {
   const spokenNumber = /^\d/.test(number)
     ? number.replace(/\./g, " point ")
     : String(romanToArabic(number) ?? number);
-  return `Section ${spokenNumber}, ${heading}`;
+  return `Section ${spokenNumber}: ${heading}`;
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ScientificDocument } from "../document-schema";
 import { normalizeScientificText } from "./normalize";
 import { classifySection, hasAccessibleFullText, prepareNarration } from "./prepare";
+import { speechSegments } from "../speech/segments";
+import { chapterInfo, timeline } from "../speech/buffering";
 
 const options = {
   includeReferences: false,
@@ -78,6 +80,38 @@ describe("scientific text normalization", () => {
     expect(normalizeScientificText("\\frac{v^2}{2}").text).toBe("v squared divided by 2");
   });
 
+  it.each([
+    ["$\\sum_{i=1}^{n} x_i$", "sum from i equals 1 to n of x sub i"],
+    ["$\\sum\\limits_{i=1}^{n} x_i$", "sum from i equals 1 to n of x sub i"],
+    ["$\\prod_{i=1}^{n} x_i$", "product from i equals 1 to n of x sub i"],
+    ["$\\int_{0}^{1} x^2 dx$", "integral from 0 to 1 of x squared dx"],
+    ["$\\lim_{x \\to 0} x$", "limit as x approaches 0 of x"],
+    ["$\\frac{\\partial f}{\\partial x}$", "partial derivative of f with respect to x"],
+    ["$\\frac{d f}{d x}$", "derivative of f with respect to x"],
+    ["$\\frac{density}{dx}$", "density divided by dx"],
+    ["$\\frac{a+b}{c}$", "fraction with numerator a plus b and denominator c, end fraction"],
+    ["$\\sqrt{x^2}$", "square root of x squared"],
+    ["$\\sin(x) + \\log(y)$", "sine (x) plus log (y)"],
+    ["$\\vec{v}$", "vector v"],
+    ["$T^{\\mathrm{obs}}$", "T superscript obs"],
+    ["$1.2e-5 \\mathrm{km}$", "1.2 times ten to the power of minus 5, kilometers"],
+    ["$M_{\\odot}$", "M sub sun"],
+    ["\\begin{bmatrix}a & b \\\\ c & d\\end{bmatrix}", "matrix, row 1: a, b; row 2: c, d; end matrix"],
+  ])("converts structured mathematics %s", (source, expected) => {
+    const result = normalizeScientificText(source);
+    expect(result.text).toBe(expected);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("uses a neutral fallback for unsupported and malformed mathematics", () => {
+    for (const expression of ["$x^{\\unknown{z}}$", "x^{\\unknown{z}}", "\\unknown{y}", "$x +", "<math><unknown /></math>"]) {
+      const result = normalizeScientificText(`Result: ${expression}`);
+      expect(result.text).toBe("Result: the equation");
+      expect(result.warnings.some((warning) => warning.code === "unsupported-expression")).toBe(true);
+      expect(result.text).not.toMatch(/[\\${}]/);
+    }
+  });
+
   it("uses a neutral spoken reference for equations it cannot safely parse", () => {
     const result = normalizeScientificText("\\begin{align}x &= \\mathcal{F}(k)\\\\y &= 2\\end{align}");
     expect(result.text).toBe("the equation");
@@ -135,6 +169,40 @@ describe("scientific text normalization", () => {
 });
 
 describe("document preparation", () => {
+  it("groups nested and flat subsections under top-level chapters without losing headings or content", () => {
+    const fixture = documentFixture();
+    fixture.metadata.abstract = "An original abstract.";
+    fixture.figures = [];
+    fixture.tables = [];
+    fixture.sections = [
+      { id: "methods", title: "3 Methods", level: 1, paragraphs: [], subsections: [
+        { id: "sample", title: "3.1 Sample", level: 2, paragraphs: [{ id: "sample-p", text: "Sample details." }], subsections: [
+          { id: "nested", title: "3.1.1 Calibration", level: 3, paragraphs: [{ id: "nested-p", text: "Calibration details." }], subsections: [] },
+        ] },
+      ] },
+      { id: "analysis", title: "3.2 Analysis", level: 2, paragraphs: [{ id: "analysis-p", text: "Analysis details." }], subsections: [] },
+      { id: "results", title: "Results", level: 1, paragraphs: [{ id: "results-p", text: "Results details." }], subsections: [] },
+      { id: "secondary", title: "Comparison", level: 2, paragraphs: [{ id: "secondary-p", text: "Comparison details." }], subsections: [] },
+    ];
+    const segments = speechSegments(prepareNarration(fixture, options));
+    expect(segments.map((segment) => segment.sectionId)).toEqual([
+      "synthetic-exoplanet-paper-abstract", "methods", "methods", "methods", "methods", "results", "results",
+    ]);
+    expect(segments.map((segment) => segment.text)).toEqual([
+      "Abstract. An original abstract.",
+      "Section 3: Methods.",
+      "Section 3 point 1: Sample. Sample details.",
+      "Section 3 point 1 point 1: Calibration. Calibration details.",
+      "Section 3 point 2: Analysis. Analysis details.",
+      "Results. Results details.",
+      "Comparison. Comparison details.",
+    ]);
+    const timing = timeline(segments, new Map());
+    const methods = chapterInfo(1, 5, timing, new Set(), new Set(), null);
+    expect(methods.duration).toBeCloseTo(timing.lengths.slice(1, 5).reduce((sum, length) => sum + length, 0));
+    expect(methods.duration).toBeGreaterThan(timing.lengths[1]);
+  });
+
   it("classifies common section headings and inherits subsection types", () => {
     expect(classifySection("3.1 Results")).toBe("results");
     expect(classifySection("I. INTRODUCTION")).toBe("introduction");
@@ -268,5 +336,7 @@ describe("document preparation", () => {
     const result = prepareNarration(fixture, options);
     expect(result.warnings.some((warning) => warning.code === "unplaced-expression")).toBe(true);
     expect(result.sections.at(-1)?.segments[0].originalText).toBe("$E = mc^2$");
+    const segments = speechSegments(result);
+    expect(segments.at(-1)?.sectionId).toBe(segments.at(-2)?.sectionId);
   });
 });

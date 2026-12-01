@@ -7,7 +7,8 @@ export default async function DiscoverPage() {
   let feed;
   try {
     feed = await fetchPublications(50);
-  } catch {
+  } catch (error) {
+    console.error("Could not load arXiv research feed", error);
     feed = null;
   }
   if (!feed) {
@@ -24,7 +25,7 @@ export default async function DiscoverPage() {
         <p className="eyebrow">Research discovery</p>
         <h1 className="mt-3 font-sans text-3xl">Latest in Exoplanet Research</h1>
         <p className="mt-3 mb-8 text-xs text-[var(--muted)]">
-          Updated {new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" }).format(new Date(updatedAt))}
+          Updated {new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" }).format(new Date(updatedAt))} ET
         </p>
         <ResearchList papers={papers} />
     </main>

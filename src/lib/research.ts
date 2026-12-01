@@ -1,3 +1,5 @@
+import { parseRecentListing, type ListingDates } from "./listing-dates";
+
 export type ResearchTopic =
   | "All Papers"
   | "Exoplanet Atmospheres"
@@ -11,7 +13,11 @@ export type Publication = {
   arxivId: string;
   title: string;
   authors: string[];
+  firstAuthorAffiliation?: string;
   submitted: string;
+  listingDate?: string;
+  announcedAt?: string;
+  revisedAt?: string;
   abstract: string;
   topic: ResearchTopic;
   pdfUrl: string;
@@ -47,46 +53,75 @@ export function classifyTopic(title: string, abstract: string): ResearchTopic {
   return "Detection and Characterization";
 }
 
-export async function fetchPublications(maxResults = 50): Promise<{ papers: Publication[]; updatedAt: string }> {
-  const url =
-    `https://export.arxiv.org/api/query?search_query=cat:astro-ph.EP` +
-    `&start=0&max_results=${maxResults}&sortBy=submittedDate&sortOrder=descending`;
-  const response = await fetch(url, {
-    next: { revalidate: 3600 },
+export async function fetchListingDates(): Promise<ListingDates> {
+  const response = await fetch("https://arxiv.org/list/astro-ph.EP/recent?show=2000", {
+    next: { revalidate: 300 },
     headers: { "User-Agent": "PaperAloud/1.0 (academic research reader)" },
   });
+  if (!response.ok) throw new Error(`arXiv listing returned ${response.status}`);
+  return parseRecentListing(await response.text());
+}
 
-  if (!response.ok) throw new Error(`arXiv returned ${response.status}`);
-
-  const xml = await response.text();
+function parsePublications(xml: string, dates: ListingDates): Publication[] {
   const entries = xml.match(/<entry[\s\S]*?<\/entry>/g) ?? [];
-  const papers = entries.map((entry) => {
+  return entries.map((entry) => {
     const absUrl = (entry.match(/<id>([\s\S]*?)<\/id>/)?.[1] ?? "").trim();
     const arxivId = absUrl.replace(/^https?:\/\/arxiv\.org\/abs\//, "").replace(/v\d+$/, "");
     const title = getTag(entry, "title");
     const abstract = getTag(entry, "summary");
     const submitted = getTag(entry, "published");
-    const authors = [...entry.matchAll(/<author[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/g)].map(
-      (match) => decoder(match[1]),
-    );
+    const authorEntries = [...entry.matchAll(/<author(?:\s[^>]*)?>([\s\S]*?)<\/author>/g)];
+    const authors = authorEntries.map((match) => getTag(match[1], "name")).filter(Boolean);
+    const firstAuthorAffiliation = authorEntries[0] ? getTag(authorEntries[0][1], "arxiv:affiliation") : "";
 
     return {
       id: arxivId,
       arxivId,
       title,
       authors,
+      firstAuthorAffiliation: firstAuthorAffiliation || undefined,
       submitted,
+      listingDate: dates[arxivId],
+      revisedAt: getTag(entry, "updated") || undefined,
       abstract,
       topic: classifyTopic(title, abstract),
       pdfUrl: `https://arxiv.org/pdf/${arxivId}`,
       absUrl: absUrl || `https://arxiv.org/abs/${arxivId}`,
     };
   });
+}
+
+async function fetchArxiv(url: string): Promise<Response> {
+  const response = await fetch(url, {
+    next: { revalidate: 300 },
+    headers: { "User-Agent": "PaperAloud/1.0 (academic research reader)" },
+  });
+  if (!response.ok) throw new Error(`arXiv returned ${response.status}`);
+  return response;
+}
+
+export async function fetchPublications(maxResults = 50): Promise<{ papers: Publication[]; updatedAt: string }> {
+  const url =
+    `https://export.arxiv.org/api/query?search_query=cat:astro-ph.EP` +
+    `&start=0&max_results=${Math.max(100, maxResults)}&sortBy=submittedDate&sortOrder=descending`;
+  const [response, dates] = await Promise.all([fetchArxiv(url), fetchListingDates()]);
+  const papers = parsePublications(await response.text(), dates);
+  const present = new Set(papers.map((paper) => paper.id));
+  const missing = Object.keys(dates).slice(0, maxResults).filter((id) => !present.has(id));
+  if (missing.length) {
+    const batch = await fetchArxiv(
+      `https://export.arxiv.org/api/query?id_list=${missing.join(",")}&max_results=${missing.length}`,
+    );
+    papers.push(...parsePublications(await batch.text(), dates));
+  }
+
+  const listingOrder = new Map(Object.keys(dates).map((id, index) => [id, index]));
+  papers.sort((a, b) => (listingOrder.get(a.id) ?? Infinity) - (listingOrder.get(b.id) ?? Infinity));
 
   const feedDate = response.headers.get("date");
   return {
-    papers,
-    updatedAt: feedDate ? new Date(feedDate).toISOString() : (papers[0]?.submitted ?? "1970-01-01T00:00:00.000Z"),
+    papers: papers.slice(0, maxResults),
+    updatedAt: feedDate && !Number.isNaN(Date.parse(feedDate)) ? new Date(feedDate).toISOString() : new Date().toISOString(),
   };
 }
 
@@ -94,3 +129,4 @@ export async function fetchPublication(id: string): Promise<Publication | null> 
   const { papers } = await fetchPublications(100);
   return papers.find((paper) => paper.arxivId === id || paper.id === id) ?? null;
 }
+

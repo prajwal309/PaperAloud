@@ -1,23 +1,44 @@
 "use client";
 
 import Link from "next/link";
-import { Bookmark, ChevronDown, ExternalLink, Headphones } from "lucide-react";
+import { Bookmark, ChevronDown, Cloud, ExternalLink, Files, Globe, Orbit, Sun, Telescope } from "lucide-react";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Publication, ResearchTopic } from "@/lib/research";
+import { formatListingDate } from "@/lib/listing-dates";
 import { useLibrary } from "@/lib/library";
-import { formatDurationEstimate } from "@/lib/narration/duration";
+import { estimateAbstractDuration, metadataDocument } from "@/lib/narration/abstract";
 import { getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/narration/duration-cache";
 import { AuthorList } from "./author-list";
 import { useSpeechPlayer } from "./speech-player";
+import { ListeningModes } from "./listening-modes";
 
-const filters: ResearchTopic[] = [
-  "All Papers",
-  "Exoplanet Atmospheres",
-  "Detection and Characterization",
-  "Planet Formation",
-  "Stellar Astrophysics",
-  "Habitability",
-];
+function PaperListeningModes({ paper }: { paper: Publication }) {
+  const { listenPaper, player } = useSpeechPlayer();
+  const abstractSeconds = useMemo(() => estimateAbstractDuration(metadataDocument(paper)), [paper]);
+  const calculating = player.documentId === paper.id && /^(?:Retrieving paper|Preparing (?:narration|conclusion|abstract|audio))/.test(player.status);
+  return (
+    <ListeningModes
+      documentId={paper.id}
+      player={player}
+      durations={{
+        full: getCachedDuration(paper.id, "full"),
+        abstract: getCachedDuration(paper.id, "abstract") ?? (abstractSeconds ? { seconds: abstractSeconds, estimated: true } : undefined),
+        conclusion: getCachedDuration(paper.id, "conclusion"),
+      }}
+      calculatingModes={calculating ? (player.mode === "abstract" ? ["abstract"] : ["full", "conclusion"]) : []}
+      onListen={(mode) => listenPaper(paper, mode)}
+    />
+  );
+}
+
+const filters = [
+  { label: "All Papers", icon: Files },
+  { label: "Exoplanet Atmospheres", icon: Cloud },
+  { label: "Detection and Characterization", icon: Telescope },
+  { label: "Planet Formation", icon: Orbit },
+  { label: "Stellar Astrophysics", icon: Sun },
+  { label: "Habitability", icon: Globe },
+] satisfies { label: ResearchTopic; icon: typeof Files }[];
 
 export function ResearchList({ papers }: { papers: Publication[] }) {
   useSyncExternalStore(subscribeToDurationChanges, getDurationRevision, () => 0);
@@ -26,7 +47,6 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
   const [limit, setLimit] = useState(20);
   const [expanded, setExpanded] = useState<string | null>(null);
   const { papers: saved, save } = useLibrary();
-  const { listenPaper } = useSpeechPlayer();
 
   const visible = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -54,13 +74,15 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
           />
         </div>
         <div className="mt-3 flex max-w-full flex-wrap items-center gap-x-5 gap-y-1">
-          {filters.map((filter) => (
+          {filters.map(({ label, icon: Icon }) => (
             <button
-              key={filter}
-              className={`filter-button text-sm ${topic === filter ? "active" : ""}`}
-              onClick={() => setTopic(filter)}
+              key={label}
+              className={`filter-button text-sm ${topic === label ? "active" : ""}`}
+              onClick={() => setTopic(label)}
+              aria-pressed={topic === label}
             >
-              {filter}
+              <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+              <span>{label}</span>
             </button>
           ))}
         </div>
@@ -69,15 +91,11 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
       {visible.slice(0, limit).map((paper) => {
         const isSaved = saved.some((item) => item.id === paper.id);
         const isExpanded = expanded === paper.id;
-        const fullDuration = getCachedDuration(paper.id, "full");
-        const conclusionDuration = getCachedDuration(paper.id, "conclusion");
         return (
           <article className="paper-row" key={paper.id}>
             <div className="grid grid-cols-[minmax(0,1fr)_38px] gap-4 md:grid-cols-[112px_minmax(0,1fr)_38px]">
-              <time className="col-start-1 row-start-1 pt-1 text-xs leading-5 text-[var(--muted)] md:col-start-1 md:row-start-1" dateTime={paper.submitted}>
-                {new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(
-                  new Date(paper.submitted),
-                )}
+              <time className="col-start-1 row-start-1 pt-1 text-xs leading-5 text-[var(--muted)] md:col-start-1 md:row-start-1" dateTime={paper.listingDate}>
+                {paper.listingDate ? formatListingDate(paper.listingDate) : "Listing date unavailable"}
               </time>
               <div className="col-span-2 col-start-1 row-start-2 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--accent)]">
@@ -92,14 +110,7 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
                 {isExpanded && (
                   <p className="mt-4 max-w-3xl text-sm leading-7 text-[var(--ink)]">{paper.abstract}</p>
                 )}
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <button className="primary-button min-h-10 gap-2" onClick={() => listenPaper(paper, "full")}>
-                    <Headphones size={15} /> Full Paper{fullDuration ? ` · ${formatDurationEstimate(fullDuration.seconds, fullDuration.estimated)}` : ""}
-                  </button>
-                  <button className="secondary-button min-h-10 gap-2" onClick={() => listenPaper(paper, "conclusion")}>
-                    <Headphones size={15} /> Conclusion{conclusionDuration ? ` · ${formatDurationEstimate(conclusionDuration.seconds, conclusionDuration.estimated)}` : ""}
-                  </button>
-                </div>
+                <div className="mt-4"><PaperListeningModes paper={paper} /></div>
                 <div className="mt-3 flex flex-wrap items-center gap-5 text-xs text-[var(--muted)]">
                   <span>arXiv:{paper.arxivId}</span>
                   <button

@@ -14,7 +14,7 @@ export type SectionKind =
   | "table-captions"
   | "other";
 
-export type NarrationMode = "full" | "conclusion";
+export type NarrationMode = "full" | "abstract" | "conclusion";
 
 export type NarrationOptions = {
   includeReferences: boolean;
@@ -45,6 +45,7 @@ export type NarrationSection = {
   id: string;
   title: string;
   kind: SectionKind;
+  chapter?: { id: string; title: string; kind: SectionKind };
   speakHeading?: boolean;
   segments: NarrationSegment[];
 };

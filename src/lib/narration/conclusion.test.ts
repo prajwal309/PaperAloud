@@ -93,6 +93,7 @@ function documentFixture(): ScientificDocument {
 }
 
 function prepare(document: ScientificDocument) {
+  document.conclusionSections = document.sections;
   return prepareNarration(document, options);
 }
 
@@ -116,27 +117,29 @@ describe("conclusion narration extraction", () => {
       paragraphs: [{ id: "conclusion-text", text: "We conclude that the result is robust." }],
       subsections: [],
     }];
-    const result = extractConclusionNarration(document, prepare(document));
+    prepare(document);
+    const result = extractConclusionNarration(document);
     expect(result.source).toBe("conclusion");
     expect(result.narration.sections[0]?.segments[0]?.originalText).toBe("We conclude that the result is robust.");
   });
 
   it("preserves conclusion wording and excludes appendices, supplements, acknowledgments, and references", () => {
     const document = documentFixture();
-    const result = extractConclusionNarration(document, prepare(document));
+    prepare(document);
+    const result = extractConclusionNarration(document);
     const spoken = result.narration.sections.flatMap((section) => section.segments).map((segment) => segment.originalText).join(" ");
     expect(result.source).toBe("conclusion");
     expect(spoken).toBe("We conclude that the measured signal is robust.");
     expect(result.narration.sections[0]?.speakHeading).toBe(true);
   });
 
-  it("uses the abstract and adds a clear warning when no conclusion is available", () => {
+  it("reports unavailable instead of using the abstract when no conclusion is available", () => {
     const document = documentFixture();
     document.sections = [{ id: "methods", title: "Methods", level: 1, paragraphs: [], subsections: [] }];
-    const result = extractConclusionNarration(document, prepare(document));
-    expect(result.source).toBe("abstract");
-    expect(result.narration.sections[0]?.segments[0]?.originalText).toBe(document.metadata.abstract);
-    expect(result.narration.warnings.at(-1)?.message).toBe("No conclusion section was found; playing the abstract instead.");
+    prepare(document);
+    const result = extractConclusionNarration(document);
+    expect(result.source).toBe("unavailable");
+    expect(result.narration.sections).toHaveLength(0);
   });
 
   it("includes nested and flat conclusion subsections but stops at later sections", () => {
@@ -163,8 +166,46 @@ describe("conclusion narration extraction", () => {
         paragraphs: [{ id: "excluded-text", text: "Appendix conclusion." }], subsections: [],
       },
     ];
-    const result = extractConclusionNarration(document, prepare(document));
+    prepare(document);
+    const result = extractConclusionNarration(document);
     expect(result.narration.sections.map((section) => section.id)).toEqual(["conclusion", "future", "flat"]);
+  });
+
+  it.each([
+    "Appendix", "Appendices", "Appendix A", "Appendix B: Details",
+    "Acknowledgments", "Acknowledgements", "References", "Bibliography",
+    "Supplementary Material", "Data Availability", "Code Availability",
+    "Author Contributions", "Funding", "Conflict of Interest",
+  ])("stops at the section heading %s even when it is nested", (heading) => {
+    const document = documentFixture();
+    document.sections = [
+      { id: "conclusion", title: "6 Conclusion", level: 1, paragraphs: [
+        { id: "main", text: "The derivation is discussed in Appendix A." },
+      ], subsections: [] },
+      { id: "stop", title: heading, level: 2, paragraphs: [{ id: "extra", text: "Must not be narrated." }], subsections: [] },
+      { id: "later", title: "6.2 Later material", level: 2, paragraphs: [{ id: "later-p", text: "Also excluded." }], subsections: [] },
+    ];
+    prepare(document);
+    const result = extractConclusionNarration(document);
+    expect(result.narration.sections.flatMap((section) => section.segments).map((segment) => segment.originalText))
+      .toEqual(["The derivation is discussed in Appendix A."]);
+  });
+
+  it("does not use a conclusion inside an appendix", () => {
+    const document = documentFixture();
+    document.sections = [
+      { id: "appendix", title: "Appendix A: Extra material", level: 1, paragraphs: [], subsections: [
+        { id: "wrong", title: "Conclusions", level: 2, paragraphs: [{ id: "p", text: "Appendix conclusion." }], subsections: [] },
+      ] },
+      { id: "appendix-b", title: "Appendix B", level: 1, paragraphs: [{ id: "b", text: "Other appendix." }], subsections: [] },
+    ];
+    prepare(document);
+    expect(extractConclusionNarration(document).source).toBe("unavailable");
+  });
+
+  it("does not trust legacy cached documents without reliable boundaries", () => {
+    const document = documentFixture();
+    expect(extractConclusionNarration(document).source).toBe("unavailable");
   });
 
   it("does not mistake a differently named summary for a conclusion", () => {
@@ -173,7 +214,8 @@ describe("conclusion narration extraction", () => {
       id: "summary", title: "Summary of observations", level: 1,
       paragraphs: [{ id: "summary-text", text: "A summary of observations." }], subsections: [],
     }];
-    expect(extractConclusionNarration(document, prepare(document)).source).toBe("abstract");
+    prepare(document);
+    expect(extractConclusionNarration(document).source).toBe("unavailable");
   });
 
   it.each(["Conclusion", "3. Conclusion", "3.2. Concluding Remarks", "Discussion and Conclusions", "Acknowledgments", "References"])(
@@ -185,7 +227,8 @@ describe("conclusion narration extraction", () => {
     const document = documentFixture();
     document.sections = [];
     document.metadata.abstract = "";
-    const result = extractConclusionNarration(document, prepare(document));
+    prepare(document);
+    const result = extractConclusionNarration(document);
     expect(result.source).toBe("unavailable");
     expect(result.narration.sections).toHaveLength(0);
   });

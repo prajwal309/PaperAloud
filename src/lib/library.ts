@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import type { ListingDates } from "./listing-dates";
 import type { Publication } from "./research";
 
 const KEY = "auditoria-library";
@@ -45,5 +46,18 @@ export function useLibrary() {
     });
   };
 
-  return { papers, save, remove };
+  const updateListingDates = useCallback((dates: ListingDates) => {
+    setPapers((current) => {
+      let changed = false;
+      const next = current.map((paper) => {
+        if (paper.listingDate || !dates[paper.arxivId]) return paper;
+        changed = true;
+        return { ...paper, listingDate: dates[paper.arxivId] };
+      });
+      if (changed) localStorage.setItem(KEY, JSON.stringify(next));
+      return changed ? next : current;
+    });
+  }, []);
+
+  return { papers, save, remove, updateListingDates };
 }

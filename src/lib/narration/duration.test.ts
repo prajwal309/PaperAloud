@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ScientificDocument } from "../document-schema";
 import { prepareNarration } from "./prepare";
-import { estimateNarrationSeconds, formatDurationEstimate } from "./duration";
+import { estimateAvailableDurations, estimateNarrationSeconds, formatDurationEstimate } from "./duration";
 
 function documentFixture(): ScientificDocument {
   return {
@@ -41,8 +41,25 @@ describe("narration duration estimates", () => {
       includeTableCaptions: false,
       includeTableRows: false,
     });
+
     expect(estimateNarrationSeconds(prepared)).toBeCloseTo(104.28);
     expect(formatDurationEstimate(102.8)).toBe("~2 min");
     expect(formatDurationEstimate(120, false)).toBe("2 min");
+  });
+
+  it("estimates both full paper and conclusion from the same retrieved text", () => {
+    const document = documentFixture();
+    document.sections.splice(1, 0, {
+      id: "conclusion", title: "Conclusion", level: 1,
+      paragraphs: [{ id: "conclusion-text", text: "The original conclusion reports a result." }], subsections: [],
+    });
+    document.conclusionSections = document.sections;
+    const prepared = prepareNarration(document, {
+      includeReferences: false, includeAcknowledgments: false, includeFigureCaptions: false,
+      includeTableCaptions: false, includeTableRows: false,
+    });
+    const estimates = estimateAvailableDurations(document, prepared);
+    expect(estimates.full).toBeGreaterThan(estimates.conclusion!);
+    expect(estimates.conclusion).toBeGreaterThan(0);
   });
 });

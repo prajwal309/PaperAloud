@@ -4,12 +4,14 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState } f
 import type { Publication } from "@/lib/research";
 import type { ScientificDocument } from "@/lib/document-schema";
 import { extractConclusionNarration } from "@/lib/narration/conclusion";
+import { abstractDocument, metadataDocument } from "@/lib/narration/abstract";
 import type { NarrationMode } from "@/lib/narration/types";
 import type { Backend, Narrator, SpeechAudio } from "@/lib/speech/types";
 import { PocketEngine } from "@/lib/speech/pocket-engine";
 import { AudioRingOutput } from "@/lib/speech/audio-ring-output";
 import { audioKey, clearAudio, clearModels, readAudio, writeAudio } from "@/lib/speech/audio-cache";
 import { speechSegments } from "@/lib/speech/segments";
+import { introductionSegment } from "@/lib/speech/introduction";
 import { prepareNarrationInWorker } from "@/lib/narration/client";
 import { hasAccessibleFullText } from "@/lib/narration/prepare";
 import { locateTime, segmentDuration, timeline } from "@/lib/speech/buffering";
@@ -17,6 +19,7 @@ import type { SpeechSegment } from "@/lib/speech/segments";
 import { loadPublication } from "@/lib/load-publication";
 import { speechPerformance } from "@/lib/speech/performance";
 import { cacheDuration } from "@/lib/narration/duration-cache";
+import { estimateAvailableDurations } from "@/lib/narration/duration";
 import { AudioPlayer } from "./audio-player";
 import type { PlayerView } from "./audio-player";
 
@@ -37,7 +40,6 @@ type Session = {
 type PlayerActions = {
   listenPaper: (paper: Publication, mode?: NarrationMode) => void;
   listenDocument: (document: ScientificDocument, mode?: NarrationMode) => void;
-  preloadSpeech: () => Promise<void>;
   player: PlayerView;
 };
 
@@ -86,6 +88,10 @@ function waitForSessionUpdate(session: Session, signal: AbortSignal): Promise<vo
 export function SpeechPlayerProvider({ children }: { children: React.ReactNode }) {
   const engineRef = useRef<PocketEngine | null>(null);
   const initRef = useRef<Promise<Backend> | null>(null);
+  const modelClearRef = useRef<Promise<void> | null>(null);
+  const preloadAbortRef = useRef<AbortController | null>(null);
+  const warmupAbortRef = useRef<AbortController | null>(null);
+  const cleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contextRef = useRef<AudioContext | null>(null);
   const gainRef = useRef<GainNode | null>(null);
   const outputRef = useRef<AudioRingOutput | null>(null);
@@ -129,6 +135,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
   const [timing, setTiming] = useState<ReturnType<typeof timeline> | null>(null);
 
   const ensureEngine = useCallback(async () => {
+    if (modelClearRef.current) await modelClearRef.current;
     const engine = engineRef.current ??= new PocketEngine();
     if (!initRef.current) {
       const initializationStarted = performance.now();
@@ -227,7 +234,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     return outputRef.current;
   }, [error]);
 
-  const preloadSpeech = useCallback(async () => {
+  const preloadSpeech = useCallback(async (signal: AbortSignal) => {
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     if (connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType ?? "")) return;
     try {
@@ -236,6 +243,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
       setWarning("Speech model preloading preference could not be read from browser storage.");
     }
     const engine = await ensureEngine();
+    if (signal.aborted || wantsPlaybackRef.current) return;
     let selected: Narrator = voiceRef.current;
     try {
       const saved = localStorage.getItem("auditoria-narrator");
@@ -244,19 +252,63 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
       setWarning("Saved narrator preference could not be read from browser storage.");
     }
     await engine.prepareVoice(selected);
+    if (signal.aborted || wantsPlaybackRef.current) return;
+    const warmup = new AbortController();
+    warmupAbortRef.current = warmup;
+    const cancelWarmup = () => warmup.abort();
+    signal.addEventListener("abort", cancelWarmup, { once: true });
+    try {
+      await engine.warmup(selected, warmup.signal);
+    } catch (caught) {
+      if (!warmup.signal.aborted) throw caught;
+    } finally {
+      signal.removeEventListener("abort", cancelWarmup);
+      if (warmupAbortRef.current === warmup) warmupAbortRef.current = null;
+    }
   }, [ensureEngine]);
 
   useEffect(() => {
+    if (cleanupTimerRef.current) clearTimeout(cleanupTimerRef.current);
     return () => {
-      abortRef.current?.abort();
-      preparationAbortRef.current?.abort();
-      engineRef.current?.dispose();
-      outputRef.current?.dispose();
-      void contextRef.current?.close();
+      cleanupTimerRef.current = setTimeout(() => {
+        abortRef.current?.abort();
+        preparationAbortRef.current?.abort();
+        const engine = engineRef.current;
+        const pending = initRef.current;
+        if (pending) void pending.finally(() => engine?.dispose()).catch(() => undefined);
+        else engine?.dispose();
+        outputRef.current?.dispose();
+        void contextRef.current?.close();
+      }, 0);
     };
   }, []);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    preloadAbortRef.current = controller;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const delays = [5000, 20000, 60000];
+    const attempt = async (retry: number) => {
+      if (controller.signal.aborted) return;
+      try {
+        await preloadSpeech(controller.signal);
+      } catch (caught) {
+        if (controller.signal.aborted) return;
+        console.warn("Speech model preloading failed.", caught);
+        if (retry < delays.length) timer = setTimeout(() => void attempt(retry + 1), delays[retry]);
+        else setWarning("Speech model preloading failed; Listen will retry.");
+      }
+    };
+    void attempt(0);
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+      if (preloadAbortRef.current === controller) preloadAbortRef.current = null;
+    };
+  }, [preloadSpeech]);
+
   const stop = useCallback(() => {
+    warmupAbortRef.current?.abort();
     const current = sessionRef.current;
     if (current) {
       const previous = progressByModeRef.current.get(current.progressKey);
@@ -354,12 +406,16 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
         }
         if (generation !== generationRef.current || controller.signal.aborted) return;
 
+        let sampleRate: number;
+        let sampleCount: number;
         if (cached) {
-          const actualDuration = cached.samples.length / cached.sampleRate;
+          sampleRate = cached.sampleRate;
+          sampleCount = cached.samples.length;
+          const actualDuration = sampleCount / sampleRate + (item.pauseAfterSeconds ?? 0);
           durationRef.current.set(currentIndex, actualDuration);
           const currentTiming = timeline(session.segments, durationRef.current);
           setTiming(currentTiming);
-          cacheDuration(session.document.id, session.mode, {
+          if (session.complete) cacheDuration(session.document.id, session.mode, {
             seconds: currentTiming.total,
             estimated: currentTiming.estimated,
           });
@@ -376,8 +432,9 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
           const engine = await ensureEngine();
           if (generation !== generationRef.current || controller.signal.aborted) return;
           const speech = await engine.stream(item.text, voiceRef.current, controller.signal);
+          sampleRate = speech.sampleRate;
           const cacheChunks: Float32Array[] = [];
-          let sampleCount = 0;
+          sampleCount = 0;
           let samplesToSkip = currentIndex === index ? Math.floor(offset * speech.sampleRate) : 0;
           let firstChunk = true;
           try {
@@ -402,11 +459,11 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
               output.setStartThreshold(targetSeconds);
             }
             const stats = await speech.done;
-            const actualDuration = sampleCount / speech.sampleRate;
+            const actualDuration = sampleCount / speech.sampleRate + (item.pauseAfterSeconds ?? 0);
             durationRef.current.set(currentIndex, actualDuration);
             const currentTiming = timeline(session.segments, durationRef.current);
             setTiming(currentTiming);
-            cacheDuration(session.document.id, session.mode, {
+            if (session.complete) cacheDuration(session.document.id, session.mode, {
               seconds: currentTiming.total,
               estimated: currentTiming.estimated,
             });
@@ -428,6 +485,11 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
             await speech.done.catch(() => undefined);
             throw caught;
           }
+        }
+        if (item.pauseAfterSeconds) {
+          const pauseSamples = Math.round(item.pauseAfterSeconds * sampleRate);
+          const skipped = currentIndex === index ? Math.max(0, Math.floor(offset * sampleRate) - sampleCount) : 0;
+          if (skipped < pauseSamples) await output.enqueue(new Float32Array(pauseSamples - skipped));
         }
         output.endSegment(currentIndex);
         currentIndex += 1;
@@ -470,7 +532,17 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     narrationMode: NarrationMode = "full",
   ) => {
     const requestKey = JSON.stringify([requestedDocumentId, narrationMode]);
-    if (activeRequestRef.current === requestKey) return;
+    if (activeRequestRef.current === requestKey) {
+      if (!wantsPlaybackRef.current) {
+        wantsPlaybackRef.current = true;
+        if (sessionRef.current && outputRef.current) playingRef.current = true;
+        setPlaying(true);
+        setStatus(sessionRef.current ? "Resuming." : "Preparing audio…");
+        outputRef.current?.start();
+        void contextRef.current?.resume().catch(() => setWarning("Browser playback requires another press of Play."));
+      }
+      return;
+    }
     stop();
     activeRequestRef.current = requestKey;
     const generation = generationRef.current;
@@ -509,13 +581,38 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
       return;
     }
     void (async () => {
+      let session: Session | undefined;
       try {
         const retrievalStarted = performance.now();
-        const document = await load(controller.signal);
+        const loaded = await load(controller.signal);
         if (generation !== generationRef.current) return;
+        const document = narrationMode === "abstract" ? abstractDocument(loaded) : loaded;
+        if (!document) throw new Error("No identifiable abstract is available for this paper.");
+        const selection = narrationMode === "conclusion" ? extractConclusionNarration(document) : null;
+        if (selection?.source === "unavailable") throw new Error("Conclusion unavailable");
         speechPerformance({ stage: "document-ready", session: generation, durationMs: performance.now() - retrievalStarted });
-        setStatus(narrationMode === "conclusion" ? "Preparing conclusion…" : "Preparing narration…");
+        setStatus(narrationMode === "conclusion" ? "Preparing conclusion…" : narrationMode === "abstract" ? "Preparing abstract…" : "Preparing narration…");
         const preparationStarted = performance.now();
+        const progressKey = `${document.id}:${document.metadata.version ?? ""}:${narrationMode}${narrationMode === "full" ? ":introduction-v2" : ""}`;
+        const saved = progressByModeRef.current.get(progressKey);
+        const resumeIndex = saved?.finished ? 0 : saved?.index ?? 0;
+        const resumeOffset = saved?.finished ? 0 : saved?.offset ?? 0;
+        const introduction = narrationMode === "full" ? introductionSegment(document.metadata, document.id) : null;
+        session = {
+          id: generation,
+          document,
+          mode: narrationMode,
+          progressKey,
+          segments: introduction ? [introduction] : [],
+          index: 0,
+          offset: resumeOffset,
+          complete: false,
+          waiters: new Set(),
+        };
+        sessionRef.current = session;
+        setAuthors(document.metadata.authors);
+        const startedIntroduction = Boolean(introduction) && resumeIndex === 0 && resumeOffset === 0;
+        if (startedIntroduction) startPlayback(0, 0);
         const prepared = await prepareNarrationInWorker(
           document,
           controller.signal,
@@ -524,75 +621,56 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
             if (!controller.signal.aborted) setWarning(`Narration cache is unavailable: ${message}`);
           },
         );
-        const progressKey = `${document.id}:${document.metadata.version ?? ""}:${narrationMode}`;
-        const saved = progressByModeRef.current.get(progressKey);
-        const resumeIndex = saved?.finished ? 0 : saved?.index ?? 0;
-        const resumeOffset = saved?.finished ? 0 : saved?.offset ?? 0;
-        const session: Session = {
-          id: generation,
-          document,
-          mode: narrationMode,
-          progressKey,
-          segments: [],
-          index: 0,
-          offset: resumeOffset,
-          complete: narrationMode === "full",
-          waiters: new Set(),
-        };
-        sessionRef.current = session;
-        setAuthors(document.metadata.authors);
-        if (narrationMode === "full") {
-          if (!hasAccessibleFullText(prepared)) {
-            throw new Error("Full-paper narration is unavailable because no accessible full text was extracted.");
-          }
-          session.segments = speechSegments(prepared, 2400);
-          if (!session.segments.length) throw new Error("No narratable text was extracted from this document.");
+        if (controller.signal.aborted || sessionRef.current !== session) return;
+        if (narrationMode === "full" && !hasAccessibleFullText(prepared)) {
+          throw new Error("Full-paper narration is unavailable because no accessible full text was extracted.");
+        }
+        const content = speechSegments(selection?.narration ?? prepared, 2400);
+        if (!content.length) throw new Error(narrationMode === "abstract"
+          ? "No identifiable abstract could be prepared for narration."
+          : narrationMode === "conclusion" ? "Conclusion unavailable" : "No narratable text was extracted from this document.");
+        if (introduction) {
+          introduction.sectionId = content[0].sectionId;
+          introduction.sectionTitle = content[0].sectionTitle;
+        }
+        session.segments.push(...content);
+        session.complete = true;
+        if (!startedIntroduction) {
           session.index = Math.min(resumeIndex, session.segments.length - 1);
           session.offset = session.index === resumeIndex ? resumeOffset : 0;
-          session.complete = true;
-          setChapters(session.segments.flatMap((item, index) =>
-            index === 0 || item.sectionId !== session.segments[index - 1].sectionId
-              ? [{ id: item.sectionId, title: item.sectionTitle, index }]
-              : [],
-          ));
-          const currentTiming = timeline(session.segments, durationRef.current);
-          setTiming(currentTiming);
-          cacheDuration(session.document.id, session.mode, {
-            seconds: currentTiming.total,
-            estimated: currentTiming.estimated,
-          });
-          preparationAbortRef.current = null;
-          startPlayback(session.index, session.offset);
-        } else {
-          const selection = extractConclusionNarration(document, prepared);
-          if (selection.source === "unavailable") {
-            throw new Error("No conclusion section or abstract text could be extracted for narration.");
-          }
-          if (selection.source === "abstract") {
-            setNotice("No conclusion section was found; playing the abstract instead.");
-          }
-          session.segments = speechSegments(selection.narration, 2400);
-          if (!session.segments.length) throw new Error("No conclusion or abstract text could be prepared for narration.");
-          session.complete = true;
-          session.index = Math.min(resumeIndex, session.segments.length - 1);
-          session.offset = session.index === resumeIndex ? resumeOffset : 0;
-          setChapters(session.segments.flatMap((item, index) =>
-            index === 0 || item.sectionId !== session.segments[index - 1].sectionId
-              ? [{ id: item.sectionId, title: item.sectionTitle, index }]
-              : [],
-          ));
-          const currentTiming = timeline(session.segments, durationRef.current);
-          setTiming(currentTiming);
-          cacheDuration(session.document.id, session.mode, {
-            seconds: currentTiming.total,
-            estimated: currentTiming.estimated,
-          });
-          preparationAbortRef.current = null;
-          startPlayback(session.index, session.offset);
+        }
+        setChapters(session.segments.flatMap((item, index) =>
+          index === 0 || item.sectionId !== session!.segments[index - 1].sectionId
+            ? [{ id: item.sectionId, title: item.sectionTitle, index }]
+            : [],
+        ));
+        const currentTiming = timeline(session.segments, durationRef.current);
+        setTiming(currentTiming);
+        cacheDuration(session.document.id, session.mode, {
+          seconds: currentTiming.total,
+          estimated: currentTiming.estimated,
+        });
+        preparationAbortRef.current = null;
+        notifySession(session);
+        if (!startedIntroduction) startPlayback(session.index, session.offset);
+        if (narrationMode !== "abstract") {
+          setTimeout(() => {
+            if (sessionRef.current !== session) return;
+            try {
+              const estimates = estimateAvailableDurations(document, prepared);
+              for (const mode of ["full", "conclusion"] as const) {
+                const seconds = estimates[mode];
+                if (seconds) cacheDuration(document.id, mode, { seconds, estimated: true });
+              }
+            } catch (error) {
+              console.error("Could not estimate paper durations", error);
+              setWarning("Some listening durations could not be estimated.");
+            }
+          }, 0);
         }
         speechPerformance({ stage: "narration-ready", session: generation, durationMs: performance.now() - preparationStarted });
       } catch (caught) {
-        if (controller.signal.aborted || generation !== generationRef.current) return;
+        if (controller.signal.aborted || (session ? sessionRef.current !== session : generation !== generationRef.current)) return;
         const current = sessionRef.current;
         if (current && current.segments.length) {
           current.complete = true;
@@ -618,7 +696,10 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
   }, [startPlayback, stop]);
 
   const listenPaper = useCallback((paper: Publication, narrationMode: NarrationMode = "full") => {
-    begin(paper.id, paper.title, paper.authors, (signal) => loadPublication(paper, signal), narrationMode);
+    begin(paper.id, paper.title, paper.authors, (signal) =>
+      narrationMode === "abstract" && paper.abstract.trim()
+        ? Promise.resolve(metadataDocument(paper))
+        : loadPublication(paper, signal, narrationMode === "conclusion"), narrationMode);
   }, [begin]);
 
   const listenDocument = useCallback((document: ScientificDocument, narrationMode: NarrationMode = "full") => {
@@ -770,19 +851,30 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     },
     clearAudio: () => void clearAudio().catch((caught: unknown) => setError(caught instanceof Error ? caught.message : "Could not clear audio.")),
     clearModels: () => {
+      if (modelClearRef.current) return;
+      preloadAbortRef.current?.abort();
       stop();
-      engineRef.current?.dispose();
+      const engine = engineRef.current;
+      const pending = initRef.current;
       engineRef.current = null;
       initRef.current = null;
-      void clearModels().catch((caught: unknown) => {
+      const clearing = (async () => {
+        if (pending) await pending.catch(() => undefined);
+        engine?.dispose();
+        await clearModels();
+      })();
+      modelClearRef.current = clearing;
+      void clearing.catch((caught: unknown) => {
         setTitle("Audio cache");
         setError(caught instanceof Error ? caught.message : "Could not clear models.");
+      }).finally(() => {
+        if (modelClearRef.current === clearing) modelClearRef.current = null;
       });
     },
   };
 
   return (
-    <PlayerContext.Provider value={{ listenPaper, listenDocument, preloadSpeech, player }}>
+    <PlayerContext.Provider value={{ listenPaper, listenDocument, player }}>
       {children}
       {title && <AudioPlayer player={player} />}
     </PlayerContext.Provider>

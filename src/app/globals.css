@@ -150,12 +150,20 @@ select:focus-visible { outline: 2px solid var(--champagne); outline-offset: 3px;
 .paper-row h3 a { color: var(--burgundy); }
 .paper-row h3 a:hover { color: var(--deep-burgundy); }
 .filter-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
   border: 0;
   border-bottom: 1px solid transparent;
   background: transparent;
   padding: 8px 2px;
   color: var(--muted);
   white-space: nowrap;
+}
+.filter-button svg { flex: none; }
+@media (max-width: 280px) {
+  .filter-button { white-space: normal; text-align: left; }
 }
 .filter-button.active {
   color: var(--burgundy);

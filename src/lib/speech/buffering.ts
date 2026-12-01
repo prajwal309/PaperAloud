@@ -20,7 +20,7 @@ export function segmentDuration(segment: SpeechSegment, actual?: number): number
     words / ESTIMATED_WORDS_PER_SECOND +
       Math.max(0, sentences - 1) * SENTENCE_PAUSE_SECONDS +
       paragraphBreaks * PARAGRAPH_PAUSE_SECONDS,
-  );
+  ) + (segment.pauseAfterSeconds ?? 0);
 }
 
 export function timeline(segments: SpeechSegment[], durations: ReadonlyMap<number, number>) {

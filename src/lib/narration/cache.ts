@@ -3,7 +3,7 @@ import type { NarrationDocument, NarrationOptions } from "./types";
 
 const DATABASE = "paperaloud-prepared-narration";
 const STORE = "narration";
-const CACHE_VERSION = "scientific-narration-v3";
+const CACHE_VERSION = "scientific-narration-v5";
 const MAX_CACHE_ENTRIES = 8;
 const MAX_CACHE_CHARS = 4_000_000;
 const MAX_ENTRY_CHARS = 1_000_000;
@@ -35,9 +35,11 @@ function fingerprintDocument(document: ScientificDocument, options: NarrationOpt
   const addSection = (section: ScientificDocument["sections"][number]) => {
     add(section.id);
     add(section.title);
+    add(section.level);
     for (const paragraph of section.paragraphs) {
       add(paragraph.id);
       add(paragraph.text);
+      add(paragraph.narrationText);
       add(paragraph.sourcePage);
     }
     section.subsections.forEach(addSection);

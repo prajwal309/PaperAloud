@@ -1,4 +1,5 @@
 import { pronunciations, units } from "./pronunciations";
+import { splitMathChunks } from "./math-chunks";
 import type { NarrationWarning } from "./types";
 
 const greek: Readonly<Record<string, string>> = {
@@ -121,11 +122,13 @@ function readScript(source: string, start: number): { value: string; end: number
   return match ? { value: match[0], end: start + match[0].length } : null;
 }
 
-function speakScript(value: string, type: "power" | "subscript"): string {
+function speakScript(value: string, type: "power" | "subscript"): string | null {
   const clean = value.replace(/[₀-₉⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]/g, (digit) =>
     subscriptDigits[digit] ?? superscriptDigits[digit] ?? digit);
-  const spoken = parseTexMath(value) ?? clean;
+  const spoken = parseTexMath(value);
+  if (!spoken) return null;
   if (type === "subscript") return `sub ${spoken}`;
+  if (/^\\(?:text|mathrm|textrm)\s*\{/.test(value)) return `superscript ${spoken}`;
   if (clean === "2") return "squared";
   if (clean === "3") return "cubed";
   return `to the power of ${spoken.replace(/^-(?=\d)/, "minus ").replace(/^\+(?=\d)/, "plus ")}`;
@@ -136,6 +139,14 @@ function previousAtom(value: string): { prefix: string; atom: string } | null {
   return match ? { prefix: match[1], atom: match[2] } : null;
 }
 
+function differential(source: string): { kind: "partial" | "ordinary"; expression: string } | null {
+  const value = source.trim();
+  const partial = value.match(/^\\partial\s*(.+)$/);
+  if (partial) return { kind: "partial", expression: partial[1] };
+  const ordinary = value.match(/^d(?:\s+(.+)|\{(.+)\}|([A-Za-z]))$/);
+  return ordinary ? { kind: "ordinary", expression: ordinary[1] ?? ordinary[2] ?? ordinary[3] } : null;
+}
+
 function parseTexMath(source: string): string | null {
   const output: string[] = [];
   const commands: Readonly<Record<string, string>> = {
@@ -143,10 +154,13 @@ function parseTexMath(source: string): string | null {
     leq: " less than or equal to ", ge: " greater than or equal to ",
     geq: " greater than or equal to ", neq: " not equal to ", approx: " approximately equal to ",
     sim: " approximately ", infty: " infinity ", propto: " is proportional to ",
-    to: " to ", rightarrow: " approaches ", leftarrow: " comes from ",
-    sum: " sum of ", int: " integral of ", partial: " partial ",
+    to: " approaches ", rightarrow: " approaches ", leftarrow: " comes from ",
+    partial: " partial ", prod: " product of ", sum: " sum of ", int: " integral of ",
     nabla: " del ", degree: " degrees ", percent: " percent ",
     ast: " times ", circ: " composed with ",
+    sin: " sine ", cos: " cosine ", tan: " tangent ", log: " log ",
+    ln: " natural log ", exp: " exponential ", lim: " limit ",
+    odot: " sun ", oplus: " Earth ",
   };
   const symbols: Readonly<Record<string, string>> = {
     "=": " equals ", "+": " plus ", "-": " minus ", "−": " minus ",
@@ -166,7 +180,8 @@ function parseTexMath(source: string): string | null {
       if (!commandMatch) {
         const escaped = source[index + 1];
         if ("{}%,;:! ".includes(escaped ?? "")) {
-          if (escaped === "{" || escaped === "}") output.push(escaped);
+          if (escaped === "{") output.push(" open brace ");
+          if (escaped === "}") output.push(" close brace ");
           if (escaped === "%") output.push(" percent ");
           index += 2;
           continue;
@@ -177,18 +192,48 @@ function parseTexMath(source: string): string | null {
       index += command.length + 1;
       if (["left", "right", "displaystyle", "textstyle", "limits"].includes(command)) continue;
       if (["\\", ",", ":", ";", "!", "quad", "qquad", "enspace"].includes(command)) continue;
+      if (command === "begin") {
+        const environment = readGroup(source, index);
+        if (!environment || !/^(?:matrix|pmatrix|bmatrix|vmatrix|Bmatrix)$/.test(environment.value)) return null;
+        const endMarker = `\\end{${environment.value}}`;
+        const end = source.indexOf(endMarker, environment.end);
+        if (end < 0) return null;
+        const rows = source.slice(environment.end, end).split(/\\\\/);
+        const spokenRows = rows.map((row, rowIndex) => {
+          const cells = row.split("&").map((cell) => parseTexMath(cell.trim()));
+          if (cells.some((cell) => !cell)) return null;
+          return `row ${rowIndex + 1}: ${cells.join(", ")}`;
+        });
+        if (spokenRows.some((row) => !row)) return null;
+        output.push(` matrix, ${spokenRows.join("; ")}; end matrix `);
+        index = end + endMarker.length;
+        continue;
+      }
       if (command === "frac" || command === "dfrac" || command === "tfrac") {
+        while (/\s/.test(source[index] ?? "")) index += 1;
         const numerator = readGroup(source, index);
-        const denominator = numerator && readGroup(source, numerator.end);
+        let next = numerator?.end ?? index;
+        while (/\s/.test(source[next] ?? "")) next += 1;
+        const denominator = numerator && readGroup(source, next);
         if (!numerator || !denominator) return null;
         const top = parseTexMath(numerator.value);
         const bottom = parseTexMath(denominator.value);
         if (!top || !bottom) return null;
-        output.push(`${top} divided by ${bottom}`);
+        const derivative = differential(numerator.value);
+        const variable = differential(denominator.value);
+        if (derivative && variable && derivative.kind === variable.kind) {
+          const functionName = parseTexMath(derivative.expression);
+          const variableName = parseTexMath(variable.expression);
+          if (!functionName || !variableName) return null;
+          output.push(`${derivative.kind === "ordinary" ? "derivative" : "partial derivative"} of ${functionName} with respect to ${variableName}`);
+        } else if (/[+\-=]|\\(?:frac|dfrac|tfrac)/.test(numerator.value + denominator.value)) {
+          output.push(`fraction with numerator ${top} and denominator ${bottom}, end fraction`);
+        } else output.push(`${top} divided by ${bottom}`);
         index = denominator.end;
         continue;
       }
       if (command === "sqrt") {
+        while (/\s/.test(source[index] ?? "")) index += 1;
         if (source[index] === "[") return null;
         const radicand = readGroup(source, index);
         const spoken = radicand && parseTexMath(radicand.value);
@@ -197,21 +242,54 @@ function parseTexMath(source: string): string | null {
         index = radicand.end;
         continue;
       }
+      if (["vec", "hat", "bar", "overline", "tilde"].includes(command)) {
+        while (/\s/.test(source[index] ?? "")) index += 1;
+        const group = readGroup(source, index);
+        const spoken = group && parseTexMath(group.value);
+        if (!group || !spoken) return null;
+        output.push(command === "vec" ? `vector ${spoken}` : `${spoken} ${command === "overline" ? "bar" : command}`);
+        index = group.end;
+        continue;
+      }
       if (["text", "mathrm", "textrm", "operatorname", "mathbf", "mathit", "mathsf", "mathtt", "ce"].includes(command)) {
         const group = readGroup(source, index);
         if (!group) return null;
         const formula = group.value.replace(/_\{?(\d+)\}?/g, "$1").replace(/[{}]/g, "");
-        const content = command === "ce" || command === "mathrm"
+        const content = command === "ce" || (command === "mathrm" && /\d/.test(formula))
           ? speakChemical(formula) ?? parseTexMath(group.value)
           : parseTexMath(group.value);
         if (!content) return null;
-        output.push(content);
+        output.push(` ${content} `);
         index = group.end;
         continue;
       }
       if (greek[command]) { output.push(` ${greek[command]} `); continue; }
+      if (["sum", "prod", "int", "lim"].includes(command)) {
+        let lower: string | undefined;
+        let upper: string | undefined;
+        const limits = source.slice(index).match(/^\s*\\limits(?![A-Za-z])/);
+        if (limits) index += limits[0].length;
+        while (true) {
+          while (/\s/.test(source[index] ?? "")) index += 1;
+          const marker = source[index];
+          if (marker !== "_" && marker !== "^") break;
+          const script = readScript(source, index + 1);
+          const spoken = script && parseTexMath(script.value);
+          if (!script || !spoken || (marker === "_" ? lower : upper)) return null;
+          if (marker === "_") lower = spoken;
+          else upper = spoken;
+          index = script.end;
+        }
+        if (command === "lim") {
+          if (upper) return null;
+          output.push(` limit${lower ? ` as ${lower}` : ""} of `);
+        } else {
+          const name = command === "sum" ? "sum" : command === "prod" ? "product" : "integral";
+          output.push(` ${name}${lower ? ` from ${lower}` : ""}${upper ? ` to ${upper}` : ""} of `);
+        }
+        continue;
+      }
       if (commands[command]) {
-        if ((command === "sum" || command === "int") && /^\s*[_^]/.test(source.slice(index))) return null;
         output.push(commands[command]);
         continue;
       }
@@ -222,12 +300,14 @@ function parseTexMath(source: string): string | null {
       const script = readScript(source, index + 1);
       const atom = previousAtom(output.join(""));
       if (!script || !atom) return null;
+      const spokenScript = speakScript(script.value, character === "^" ? "power" : "subscript");
+      if (!spokenScript) return null;
       output.length = 0;
       output.push(
         atom.prefix,
         atom.atom === "10" && character === "^" ? "ten" : atom.atom,
         " ",
-        speakScript(script.value, character === "^" ? "power" : "subscript"),
+        spokenScript,
         " ",
       );
       index = script.end;
@@ -241,8 +321,14 @@ function parseTexMath(source: string): string | null {
       index = group.end;
       continue;
     }
-    if (character === "}") { index += 1; continue; }
+    if (character === "}") return null;
     if (symbols[character]) { output.push(symbols[character]); index += 1; continue; }
+    const scientific = source.slice(index).match(/^(\d+(?:\.\d+)?)[eE]([+-]?\d+)(?![A-Za-z0-9])/);
+    if (scientific) {
+      output.push(`${scientific[1]} times ten to the power of ${signedNumber(scientific[2])}`);
+      index += scientific[0].length;
+      continue;
+    }
     if (/[A-Za-z0-9.,:;()[\]]/.test(character)) {
       output.push(character);
       index += 1;
@@ -258,12 +344,28 @@ function parseTexMath(source: string): string | null {
   return output.join("").replace(/\s+/g, " ").trim();
 }
 
+const mathCache = new Map<string, string | null>();
+
 function normalizeMath(expression: string): string | null {
+  if (mathCache.has(expression)) return mathCache.get(expression) ?? null;
+  if (/^<math\b/i.test(expression)) return null;
+  if ((expression.startsWith("$") && !expression.endsWith(expression.startsWith("$$") ? "$$" : "$")) ||
+      (expression.startsWith("\\(") && !expression.endsWith("\\)")) ||
+      (expression.startsWith("\\[") && !expression.endsWith("\\]"))) return null;
   const unwrapped = expression
     .replace(/^\$\$?|\\\(|\\\[|\\begin\{(?:equation|align|gather)\*?\}/, "")
     .replace(/\$\$?$|\\\)|\\\]|\\end\{(?:equation|align|gather)\*?\}$/, "");
   const spoken = parseTexMath(unwrapped);
-  return spoken?.replace(/\s+([,.;:)])/g, "$1").replace(/([(])\s+/g, "$1") ?? null;
+  const withUnits = spoken?.replace(
+    /(\bten to the power of (?:minus |plus )?\d+)\s+(km\/s|m\/s|Mpc|Gpc|keV|MeV|GeV|GHz|MHz|kHz|µm|μm|nm|AU|pc|km|cm|mm|Hz|eV|kg|erg|yr|K|g|s|m)\b/g,
+    (_match, power: string, unit: string) => `${power}, ${units[unit]?.plural ?? unit}`,
+  );
+  const result = withUnits && !/[\\${}]/.test(withUnits)
+    ? normalizePlainText(withUnits).replace(/\s+([,.;:)])/g, "$1").replace(/([(])\s+/g, "$1")
+    : null;
+  if (mathCache.size >= 256) mathCache.delete(mathCache.keys().next().value!);
+  mathCache.set(expression, result);
+  return result;
 }
 
 function removeCitations(text: string, citations: readonly string[]): string {
@@ -371,7 +473,7 @@ function normalizePlainText(input: string): string {
     .replace(/(?<=\s)\+(?=\s)/g, " plus ")
     .replace(/(?<!\w)([a-z])\s*\/\s*([a-z])(?!\w)/g, "$1 divided by $2")
     .replace(/(?<!\w)-(?=\d)/g, "minus ");
-  result = result.replace(/\\[A-Za-z]+/g, " ").replace(/\\[()[\]]/g, " ").replace(/[{}$]/g, " ");
+  result = result.replace(/\\[A-Za-z]+/g, " ").replace(/\\\S?/g, " ").replace(/[{}$]/g, " ");
   return result.replace(/\s+/g, " ").replace(/\s+([,.;:!?])/g, "$1").trim();
 }
 
@@ -381,9 +483,9 @@ export function normalizeScientificText(
   sourceId?: string,
 ): { text: string; warnings: NarrationWarning[] } {
   const warnings: NarrationWarning[] = [];
-  const chunks = original.split(/(\$\$[\s\S]*?\$\$|\$[^$]*\$|\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\\begin\{(?:equation|align|gather)\*?\}[\s\S]*?\\end\{(?:equation|align|gather)\*?\}|\\(?:dfrac|tfrac|frac)\{[^{}]*\}\{[^{}]*\}|\\sqrt\{[^{}]*\})/g);
-  const text = chunks.map((chunk, index) => {
-    if (index % 2 === 1) {
+  const chunks = splitMathChunks(original);
+  const text = chunks.map(({ text: chunk, math }) => {
+    if (math) {
       const normalized = normalizeMath(chunk);
       if (normalized) return normalized;
       warnings.push({

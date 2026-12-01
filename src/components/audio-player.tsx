@@ -178,7 +178,7 @@ export function AudioPlayer({ player }: { player: PlayerView }) {
           <div className="audio-controls-panel">
             <div className="audio-player-heading">
               <div className="audio-player-metadata">
-                {player.expanded && <p className="audio-eyebrow">{player.mode === "conclusion" ? "Authors' conclusion" : "Now listening"}</p>}
+                {player.expanded && <p className="audio-eyebrow">{player.mode === "conclusion" ? "Authors' conclusion" : player.mode === "abstract" ? "Authors' abstract" : "Now listening"}</p>}
                 <p className="audio-player-title" title={player.title}>{player.title}</p>
                 <AuthorList authors={player.authors} />
                 <p className="audio-player-chapter">{player.segment?.sectionTitle ?? "Preparing your paper"}</p>

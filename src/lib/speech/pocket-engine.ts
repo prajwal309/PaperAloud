@@ -130,6 +130,21 @@ export class PocketEngine {
     return { sampleRate: stream.sampleRate, done, chunks, cancel: () => stream.cancel() };
   }
 
+  async warmup(voice: Narrator, signal?: AbortSignal): Promise<void> {
+    const speech = await this.stream("Research.", voice, signal);
+    try {
+      for await (const _chunk of speech.chunks) {
+        void _chunk;
+        if (signal?.aborted) break;
+      }
+      await speech.done;
+    } catch (error) {
+      speech.cancel();
+      await speech.done.catch(() => undefined);
+      throw error;
+    }
+  }
+
   cancel() {
     for (const stream of this.streams) stream.cancel();
     this.streams.clear();

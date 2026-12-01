@@ -4,10 +4,11 @@ import { extractPdfDocument } from "./pdf-extractor";
 import type { ScientificDocument } from "./document-schema";
 import type { Publication } from "./research";
 
-export async function loadPublication(publication: Publication, signal: AbortSignal): Promise<ScientificDocument> {
+export async function loadPublication(publication: Publication, signal: AbortSignal, requireConclusion = false): Promise<ScientificDocument> {
   const cached = await getCachedDocument(publication.id);
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-  if (cached) return cached;
+  if (cached && (!requireConclusion || cached.conclusionSections !== undefined) &&
+      (cached.adapter !== "arxiv-html" || cached.mathMarkupVersion === 2)) return cached;
 
   const htmlResponse = await fetch(`/api/document/${encodeURIComponent(publication.arxivId)}?format=html`, { signal });
   let document: ScientificDocument;

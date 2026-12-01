@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import katex from "katex";
 import Link from "next/link";
-import { ChevronDown, ChevronLeft, ExternalLink, Headphones, Search, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronLeft, ExternalLink, Search, Trash2 } from "lucide-react";
 import type { Publication } from "@/lib/research";
 import type { ScientificDocument } from "@/lib/document-schema";
 import { cacheDocument, removeCachedDocument, getUploadedPdf, removeUploadedPdf } from "@/lib/document-cache";
@@ -12,9 +12,10 @@ import { NarrationPreparation } from "./narration-preparation";
 import { loadPublication } from "@/lib/load-publication";
 import { useSpeechPlayer } from "./speech-player";
 import { prepareNarrationInWorker } from "@/lib/narration/client";
-import { extractConclusionNarration } from "@/lib/narration/conclusion";
 import { cacheDuration, getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/narration/duration-cache";
-import { estimateNarrationSeconds, formatDurationEstimate } from "@/lib/narration/duration";
+import { estimateAvailableDurations } from "@/lib/narration/duration";
+import { estimateAbstractDuration, metadataDocument } from "@/lib/narration/abstract";
+import { ListeningModes } from "./listening-modes";
 
 type Props = {
   publication: Publication;
@@ -26,20 +27,16 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
   const [document, setDocument] = useState<ScientificDocument | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [speechWarning, setSpeechWarning] = useState("");
   const [query, setQuery] = useState("");
   const [fontSize, setFontSize] = useState(17);
   const [tocOpen, setTocOpen] = useState(true);
   const [durationError, setDurationError] = useState<{ documentId: string; message: string } | null>(null);
-  const { listenDocument, preloadSpeech, player } = useSpeechPlayer();
+  const [estimatedDocument, setEstimatedDocument] = useState("");
+  const { listenDocument, listenPaper, player } = useSpeechPlayer();
 
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
-    void preloadSpeech().catch((caught: unknown) => {
-      if (!cancelled) setSpeechWarning(`Speech model preloading failed; Listen will retry: ${caught instanceof Error ? caught.message : "unknown error"}`);
-    });
-
     async function load() {
       try {
         setLoading(true);
@@ -76,7 +73,7 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
       cancelled = true;
       controller.abort();
     };
-  }, [publication, preloadSpeech, uploadId]);
+  }, [publication, uploadId]);
 
   useEffect(() => {
     if (!document) return;
@@ -84,26 +81,25 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
 
     void prepareNarrationInWorker(document, controller.signal).then((prepared) => {
       if (controller.signal.aborted) return;
-      const duration = { seconds: estimateNarrationSeconds(prepared), estimated: true };
-      cacheDuration(document.id, "full", duration);
-      const conclusion = extractConclusionNarration(document, prepared).narration;
-      if (conclusion.sections.length) {
-        cacheDuration(document.id, "conclusion", {
-          seconds: estimateNarrationSeconds(conclusion),
-          estimated: true,
-        });
-      } else {
+      const estimates = estimateAvailableDurations(document, prepared);
+      for (const mode of ["full", "conclusion"] as const) {
+        const seconds = estimates[mode];
+        if (seconds) cacheDuration(document.id, mode, { seconds, estimated: true });
+      }
+      if (!estimates.conclusion && document.conclusionSections !== undefined) {
         setDurationError({
           documentId: document.id,
-          message: "No conclusion or abstract text is available to estimate.",
+          message: "Conclusion unavailable",
         });
       }
+      setEstimatedDocument(`${document.id}:${document.extractedAt}`);
     }).catch((caught: unknown) => {
       if (!controller.signal.aborted) {
         setDurationError({
           documentId: document.id,
           message: caught instanceof Error ? caught.message : "The full-paper duration could not be estimated.",
         });
+        setEstimatedDocument(`${document.id}:${document.extractedAt}`);
       }
     });
 
@@ -129,6 +125,12 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
   }, [query, searchableSections]);
   const fullDuration = document ? getCachedDuration(document.id, "full") : undefined;
   const conclusionDuration = document ? getCachedDuration(document.id, "conclusion") : undefined;
+  const abstractSeconds = useMemo(
+    () => estimateAbstractDuration(document ?? metadataDocument(publication)),
+    [document, publication],
+  );
+  const abstractDuration = getCachedDuration(document?.id ?? publication.id, "abstract") ??
+    (abstractSeconds ? { seconds: abstractSeconds, estimated: true } : undefined);
 
   const removeCache = async () => {
     if (!uploadId) await removeCachedDocument(publication.id);
@@ -162,27 +164,25 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
           </a>
         </div>
       )}
-      {speechWarning && <p className="mt-4 text-sm text-[var(--muted)]" role="status">{speechWarning}</p>}
 
-      {document && (<>
-        <div className="mt-5 grid max-w-3xl gap-3 sm:grid-cols-2">
-          <button
-            className="primary-button min-h-12 gap-2"
-            onClick={() => listenDocument(document, "full")}
-          >
-            <Headphones size={17} />
-            <span>Full Paper · {fullDuration ? formatDurationEstimate(fullDuration.seconds, fullDuration.estimated) : "Estimating…"}</span>
-          </button>
-          <button
-            className="secondary-button min-h-12 gap-2"
-            onClick={() => listenDocument(document, "conclusion")}
-          >
-            <Headphones size={17} />
-            <span>Conclusion · {conclusionDuration ? formatDurationEstimate(conclusionDuration.seconds, conclusionDuration.estimated) : "Duration unavailable"}</span>
-          </button>
+      {(document || (!uploadId && publication.abstract.trim())) && (
+        <div className="mt-5">
+          <ListeningModes
+            documentId={document?.id ?? publication.id}
+            player={player}
+            durations={{ full: fullDuration, abstract: abstractDuration, conclusion: conclusionDuration }}
+            calculatingModes={document && estimatedDocument !== `${document.id}:${document.extractedAt}` ? ["full", "conclusion"] : []}
+            onListen={(mode) => {
+              if (!uploadId && (mode === "conclusion" || (mode === "abstract" && publication.abstract.trim()))) listenPaper(publication, mode);
+              else if (document) listenDocument(document, mode);
+              else listenPaper(publication, mode);
+            }}
+          />
         </div>
+      )}
+      {document && (<>
         <p className="mt-3 max-w-3xl text-xs leading-5 text-[var(--muted)]">
-          Conclusion reads the authors&apos; conclusion section. If no conclusion is available, the paper&apos;s abstract is used instead.
+          Conclusion reads only the authors&apos; identified conclusion section.
         </p>
         {durationError?.documentId === document.id && <p className="mt-2 text-xs text-[var(--muted)]" role="status">{durationError.message}</p>}
         <div className="mt-6 grid gap-6 lg:grid-cols-[220px_minmax(0,1fr)_190px]">

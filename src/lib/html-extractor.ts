@@ -7,12 +7,54 @@ import type {
   ScientificDocument,
 } from "./document-schema";
 import type { Publication } from "./research";
+import { mathmlToTex } from "./narration/mathml";
 
 const cleanText = (value: string) =>
   value.replace(/\u00ad/g, "").replace(/\s+/g, " ").replace(/- (?=\w)/g, "").trim();
 
 function stableId(prefix: string, index: number) {
   return `${prefix}-${index + 1}`;
+}
+
+function htmlParagraph(element: Element, id: string, sourceElement?: string): DocumentParagraph {
+  const text = cleanText(element.textContent ?? "");
+  const clone = element.cloneNode(true) as Element;
+  const formulas = [...clone.querySelectorAll("math")];
+  for (const math of formulas) {
+    const tex = mathmlToTex(math) ?? "\\unsupported";
+    math.replaceWith(clone.ownerDocument.createTextNode(`\\(${tex}\\)`));
+  }
+  return {
+    id,
+    text,
+    ...(formulas.length ? { narrationText: cleanText(clone.textContent ?? "") } : {}),
+    ...(sourceElement ? { sourceElement } : {}),
+  };
+}
+
+function conclusionStructure(parsed: Document): DocumentSection[] {
+  const selector = "section.ltx_section, section.ltx_subsection, section.ltx_subsubsection, section.ltx_appendix, section.ltx_acknowledgements, section.ltx_bibliography";
+  return [...parsed.querySelectorAll(selector)].flatMap((element, index) => {
+    const heading = element.querySelector(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6");
+    const title = element.classList.contains("ltx_appendix") ? "Appendix"
+      : element.classList.contains("ltx_acknowledgements") ? "Acknowledgments"
+        : element.classList.contains("ltx_bibliography") ? "References"
+          : cleanText(heading?.textContent ?? "");
+    if (!title) return [];
+    let depth = 1;
+    for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+      if (parent.matches(selector)) depth += 1;
+    }
+    return [{
+      id: `conclusion-section-${index}`,
+      title,
+      level: depth,
+      paragraphs: [...element.querySelectorAll(":scope > .ltx_para, :scope > .ltx_equation, :scope > .ltx_equationgroup")]
+        .map((paragraph, paragraphIndex) => htmlParagraph(paragraph, `conclusion-paragraph-${index}-${paragraphIndex}`))
+        .filter((paragraph) => paragraph.text || paragraph.narrationText),
+      subsections: [],
+    }];
+  });
 }
 
 export function extractArxivHtml(html: string, publication: Publication): ScientificDocument {
@@ -26,6 +68,13 @@ export function extractArxivHtml(html: string, publication: Publication): Scient
   parsed.querySelectorAll("header, footer, aside, nav, form, button, .ltx_page_navbar").forEach((node) => node.remove());
 
   const affiliations = [...parsed.querySelectorAll(".ltx_person, .ltx_author")].map((node) => cleanText(node.textContent ?? "")).filter(Boolean);
+  const firstAuthor = parsed.querySelector(".ltx_authors .ltx_creator.ltx_role_author");
+  const affiliation = firstAuthor?.querySelector(".ltx_contact.ltx_role_affiliation");
+  const label = cleanText(affiliation?.querySelector(".ltx_contact_name")?.textContent ?? "");
+  const affiliationText = cleanText(affiliation?.textContent ?? "");
+  const firstAuthorAffiliation = (label && affiliationText.startsWith(label)
+    ? affiliationText.slice(label.length).trim()
+    : affiliationText) || publication.firstAuthorAffiliation;
 
   const sections: DocumentSection[] = [];
   const appendixSections: DocumentSection[] = [];
@@ -36,11 +85,9 @@ export function extractArxivHtml(html: string, publication: Publication): Scient
     const title = cleanText(heading?.textContent ?? "");
     if (!title) return;
     const level = heading?.tagName.match(/H([1-4])/)?.[1] ? Number(heading?.tagName.match(/H([1-4])/)?.[1]) : 2;
-    const paragraphs: DocumentParagraph[] = [...sectionElement.querySelectorAll(":scope > .ltx_para")].map((paragraph, index) => ({
-      id: `paragraph-${sectionIndex}-${index}`,
-      text: cleanText(paragraph.textContent ?? ""),
-      sourceElement: `section-${stableId("section", sectionIndex)}`,
-    })).filter((paragraph) => paragraph.text);
+    const paragraphs: DocumentParagraph[] = [...sectionElement.querySelectorAll(":scope > .ltx_para, :scope > .ltx_equation, :scope > .ltx_equationgroup")]
+      .map((paragraph, index) => htmlParagraph(paragraph, `paragraph-${sectionIndex}-${index}`, `section-${stableId("section", sectionIndex)}`))
+      .filter((paragraph) => paragraph.text || paragraph.narrationText);
 
     const section: DocumentSection = {
       id: stableId("section", sectionIndex),
@@ -117,10 +164,13 @@ export function extractArxivHtml(html: string, publication: Publication): Scient
       title: publication.title,
       authors: publication.authors,
       affiliations,
+      firstAuthorAffiliation,
       abstract: publication.abstract,
     },
     originalSource: publication.absUrl,
     sections,
+    conclusionSections: conclusionStructure(parsed),
+    mathMarkupVersion: 2,
     figures,
     tables,
     references,

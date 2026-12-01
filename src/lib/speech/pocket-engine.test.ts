@@ -101,4 +101,57 @@ describe("Pocket browser streaming prototype", () => {
     expect(mocks.cancel).toHaveBeenCalledOnce();
     engine.dispose();
   });
+
+  it("warms the existing engine silently with the selected voice", async () => {
+    const { PocketEngine, POCKET_VOICES } = await import("./pocket-engine");
+    const runtime = {
+      device: "cpu",
+      voices: [] as string[],
+      addVoice: mocks.addVoice,
+      stream: mocks.stream,
+      dispose: mocks.dispose,
+    };
+    mocks.load.mockResolvedValue(runtime);
+    mocks.addVoice.mockImplementation(async (name: string) => { runtime.voices.push(name); });
+    mocks.stream.mockReturnValue({
+      sampleRate: 24000,
+      done: Promise.resolve({ cancelled: false }),
+      cancel: mocks.cancel,
+      async *[Symbol.asyncIterator]() { yield mocks.chunks[0]; },
+    });
+    vi.stubGlobal("Worker", class {});
+    vi.stubGlobal("WebAssembly", {});
+
+    const engine = new PocketEngine();
+    await engine.initialize(() => {});
+    await engine.warmup("female");
+    await engine.stream("A paper.", "female");
+    expect(mocks.load).toHaveBeenCalledOnce();
+    expect(mocks.addVoice).toHaveBeenCalledOnce();
+    expect(mocks.stream).toHaveBeenNthCalledWith(1, "Research.", {
+      voice: POCKET_VOICES.female.name,
+      signal: undefined,
+    });
+    expect(mocks.stream).toHaveBeenNthCalledWith(2, "A paper.", {
+      voice: POCKET_VOICES.female.name,
+      signal: undefined,
+    });
+    engine.dispose();
+  });
+
+  it("allows initialization to retry after a failed download", async () => {
+    const { PocketEngine } = await import("./pocket-engine");
+    mocks.load.mockRejectedValueOnce(new Error("download failed")).mockResolvedValueOnce({
+      device: "cpu",
+      voices: [],
+      dispose: mocks.dispose,
+    });
+    vi.stubGlobal("Worker", class {});
+    vi.stubGlobal("WebAssembly", {});
+    const engine = new PocketEngine();
+    await expect(engine.initialize(() => {})).rejects.toThrow("download failed");
+    await expect(engine.initialize(() => {})).resolves.toBe("wasm");
+    expect(mocks.load).toHaveBeenCalledTimes(2);
+    engine.dispose();
+  });
 });
