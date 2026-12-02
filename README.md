@@ -48,6 +48,8 @@ npm run dev
 
 Open [http://localhost:3000](http://localhost:3000).
 
+Local development uses a disk cache in `.cache/paperaloud-arxiv` when neither Redis setting is present. Set `CRON_SECRET` in `.env.local` and call the authenticated refresh endpoint once to seed the feed. Browsing the site reads the saved snapshot.
+
 ## Verify changes
 
 ```bash
@@ -63,7 +65,13 @@ The production build uses Next.js Webpack mode for reliable worker and WASM asse
 
 PaperAloud is a Next.js, TypeScript, and React application intended for standard Vercel deployment. Speech inference runs in the user's browser; Vercel does not run inference or serve model endpoints. Speech model files are fetched directly by the browser during automatic preparation or when needed.
 
-Paper dates come from arXiv's Earth and Planetary Astrophysics recent daily listings, rather than Atom's original submission timestamp. The original submission and latest revision timestamps remain in the metadata; an exact public announcement timestamp is not inferred. Listing dates are calendar dates, not timestamps: arXiv's published listings account for the Eastern-time announcement schedule, holidays and deferred mailings. Papers outside the recent listing, including older saved items, show "Listing date unavailable" unless a listing date was previously saved. Saved papers are refreshed from the recent listing when the library opens. arXiv responses are revalidated approximately every five minutes; upstream caches and revalidation can cause additional delay.
+Paper metadata and abstracts come from the official Earth and Planetary Astrophysics RSS feed. Paper cards use the announcement date published in RSS. Discover shows up to seven announcement days, newest first and in arXiv order within each day. If a paper appears again, its newest announcement determines its placement and the highest known version supplies its metadata.
+
+Vercel Cron calls `/api/refresh-arxiv` on weekdays at the scheduled time of 07:00 UTC. Hobby runs the job within that hour. An atomic daily claim prevents duplicate runs. Home, Discover, paper pages, and the listing-dates endpoint only read Redis. The archive has no expiration and grows as nonempty announcement days are received. Empty, malformed, and failed refreshes preserve the last successful cache. The previous deployment's snapshot remains available until the first successful RSS refresh; historical RSS days accumulate from that point.
+
+To enable the job, provision a free Upstash Redis database and set `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, and a random `CRON_SECRET` of at least 16 characters in Vercel's Production environment, then deploy. Keep the Redis token and Cron secret server-side. The feed becomes available after the first successful refresh. To seed it ahead of schedule, send one authenticated GET to `/api/refresh-arxiv` with `Authorization: Bearer <CRON_SECRET>`. This counts as that UTC day's refresh.
+
+Set `PAPERALOUD_SITE_URL` to override Vercel's production deployment URL in the arXiv User-Agent. Set `PAPERALOUD_ARXIV_CONTACT` to override the developer's published contact address.
 
 Paper extraction, conclusion selection, scientific text normalization, and speech generation are client-side. Cached documents, playback state, and audio remain in browser storage. Conclusion narration uses original source wording and does not download a summarization model or call an AI text-generation service. No paid inference API, Python inference server, GPU server, or additional database is required.
 

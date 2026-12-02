@@ -1,3 +1,6 @@
 {
-  "installCommand": "npm ci"
+  "installCommand": "npm ci",
+  "crons": [
+    { "path": "/api/refresh-arxiv", "schedule": "0 7 * * 1-5" }
+  ]
 }
