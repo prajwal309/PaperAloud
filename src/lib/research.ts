@@ -1,5 +1,5 @@
 import { cache } from "react";
-import { claimRefresh, deferRefresh, isRefreshDeferred, readStoredSnapshot, saveSnapshot } from "./research-store";
+import { claimRefresh, deferRefresh, isRefreshDeferred, readStoredSnapshot, ResearchStoreError, saveSnapshot } from "./research-store";
 import { parseArxivRss } from "./arxiv-rss";
 import type { ListingDates } from "./listing-dates";
 
@@ -95,7 +95,7 @@ function retryAfterMs(header: string | null): number {
   if (!header) return 0;
   if (/^\d+$/.test(header)) {
     const seconds = Number(header);
-    return Number.isSafeInteger(seconds) ? seconds * 1000 : 0;
+    return Number.isSafeInteger(seconds * 1000) ? seconds * 1000 : 0;
   }
   const time = Date.parse(header);
   return Number.isNaN(time) ? 0 : Math.max(0, time - Date.now());
@@ -109,32 +109,42 @@ function userAgent(): string {
   return `PaperAloud/1.0 (${website}; contact: ${contact})`;
 }
 
+class ArxivRefreshError extends Error {
+  constructor(message: string, readonly status?: number) {
+    super(message);
+  }
+}
+
+export function researchErrorDetails(error: unknown) {
+  if (error instanceof ResearchStoreError) return { source: "redis", code: error.code, status: error.status };
+  if (error instanceof ArxivRefreshError) return { source: "arxiv", message: error.message, status: error.status };
+  return { source: "snapshot", message: "Could not read or save the research snapshot" };
+}
+
 async function fetchRss(): Promise<string> {
-  const deadline = Date.now() + 40000;
+  // Leave time for the bounded Redis operations within the route's 60-second budget.
+  const deadline = Date.now() + 34000;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error("arXiv refresh deadline exceeded");
+    if (remaining <= 0) throw new ArxivRefreshError("arXiv refresh deadline exceeded");
 
     const response = await fetch(RSS_URL, {
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(Math.min(10000, remaining)),
       headers: { "User-Agent": userAgent(), Accept: "application/rss+xml" },
+    }).catch(() => {
+      throw new ArxivRefreshError("arXiv RSS request failed or timed out");
     });
-    if (response.ok) return response.text();
-
-    const body = await response.text().catch(() => "[response body could not be read]");
-    console.warn("arXiv request failed", {
-      url: RSS_URL,
-      status: response.status,
-      headers: Object.fromEntries(response.headers),
-      body: body.slice(0, 4096),
-      bodyTruncated: body.length > 4096,
+    if (response.ok) return response.text().catch(() => {
+      throw new ArxivRefreshError("arXiv RSS response could not be read");
     });
 
     const retryAfter = retryAfterMs(response.headers.get("retry-after"));
-    const error = new Error(`arXiv returned ${response.status} for ${RSS_URL}`);
-    const transient = response.status === 429 || response.status === 503;
+    await response.body?.cancel().catch(() => {});
+    console.warn("arxiv.rss.http_error", { status: response.status, attempt: attempt + 1, retryAfterMs: retryAfter });
+    const error = new ArxivRefreshError(`arXiv returned ${response.status}`, response.status);
+    const transient = response.status === 429 || response.status >= 500;
     const delay = Math.max(retryAfter, REQUEST_INTERVAL_MS * 2 ** attempt);
     if (!transient || attempt + 1 === MAX_ATTEMPTS ||
         delay > MAX_INLINE_DELAY_MS || Date.now() + delay >= deadline) {
@@ -143,25 +153,60 @@ async function fetchRss(): Promise<string> {
     }
     await new Promise<void>((resolve) => setTimeout(resolve, delay));
   }
-  throw new Error("arXiv retry attempts exhausted");
+  throw new ArxivRefreshError("arXiv retry attempts exhausted");
 }
 
-async function readStoredFeed(): Promise<StoredFeed | null> {
+export async function readStoredFeed(): Promise<StoredFeed | null> {
   const stored = await readStoredSnapshot();
-  return stored ? JSON.parse(stored) as StoredFeed : null;
+  if (!stored) return null;
+  let feed: StoredFeed;
+  try {
+    feed = JSON.parse(stored) as StoredFeed;
+  } catch {
+    throw new Error("PaperAloud Redis contains an invalid arXiv snapshot");
+  }
+  if (!feed || typeof feed.updatedAt !== "string" || !Number.isFinite(Date.parse(feed.updatedAt))) {
+    throw new Error("PaperAloud Redis contains an invalid arXiv snapshot timestamp");
+  }
+  const validShape = "days" in feed
+    ? Array.isArray(feed.days) && feed.days.every((day) =>
+      day && typeof day.date === "string" && Array.isArray(day.papers))
+    : Array.isArray(feed.papers) && feed.dates && typeof feed.dates === "object";
+  if (!validShape) throw new Error("PaperAloud Redis contains an invalid arXiv snapshot");
+  return feed;
 }
 
 export async function refreshPublications(): Promise<{ refreshed: false } | { refreshed: true; count: number }> {
   const day = new Date().toISOString().slice(0, 10);
-  if (await isRefreshDeferred() || !(await claimRefresh(day))) return { refreshed: false };
-
-  const received = parseArxivRss(await fetchRss()).map((paper) => ({
-    ...paper,
-    topic: classifyTopic(paper.title, paper.abstract),
-  }));
-  if (!received.length) return { refreshed: false };
-
+  if (await isRefreshDeferred()) {
+    console.info("arxiv.refresh.deferred", { reason: "retry_after" });
+    return { refreshed: false };
+  }
+  if (!(await claimRefresh())) {
+    console.info("arxiv.refresh.deferred", { reason: "active_lease" });
+    return { refreshed: false };
+  }
+  // An earlier invocation may have set Retry-After between the first check and lease acquisition.
+  if (await isRefreshDeferred()) {
+    console.info("arxiv.refresh.deferred", { reason: "retry_after" });
+    return { refreshed: false };
+  }
   const previous = await readStoredFeed();
+  if (previous && new Date(previous.updatedAt).toISOString().startsWith(day)) return { refreshed: false };
+
+  const xml = await fetchRss();
+  let papers;
+  try {
+    papers = parseArxivRss(xml);
+  } catch {
+    throw new ArxivRefreshError("arXiv returned malformed RSS");
+  }
+  const received = papers.map((paper) => ({ ...paper, topic: classifyTopic(paper.title, paper.abstract) }));
+  if (!received.length) {
+    console.info("arxiv.refresh.empty_feed");
+    return { refreshed: false };
+  }
+
   const days = mergeAnnouncementDays(previous && "days" in previous ? previous.days : [], received);
   await saveSnapshot(JSON.stringify({ days, updatedAt: new Date().toISOString() }));
   return { refreshed: true, count: days.reduce((count, day) => count + day.papers.length, 0) };

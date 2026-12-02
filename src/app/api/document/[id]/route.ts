@@ -12,25 +12,24 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
   const target = format === "pdf"
     ? `https://arxiv.org/pdf/${encodeURIComponent(id)}`
     : `https://arxiv.org/html/${encodeURIComponent(id)}`;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 30_000);
-
   try {
     const response = await fetch(target, {
-      signal: controller.signal,
+      signal: AbortSignal.timeout(30_000),
       redirect: "follow",
       headers: { "User-Agent": "PaperAloud/1.0 (scientific document reader)" },
-      cache: "force-cache",
+      // Stream the upstream body through the function. The response headers cache it at the CDN.
+      cache: "no-store",
     });
-    if (!response.ok) return NextResponse.json({ error: `arXiv returned ${response.status}` }, { status: response.status });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return NextResponse.json({ error: `arXiv returned ${response.status}` }, { status: response.status });
+    }
 
-    const body = await response.arrayBuffer();
     const contentType = format === "pdf"
       ? "application/pdf"
       : (response.headers.get("content-type") ?? "text/html").split(";")[0];
-    if (!format || contentType.includes("text/html") || format === "pdf") {
-      return new NextResponse(body, {
-        status: 200,
+    if (response.body && (format === "pdf" || contentType.includes("text/html"))) {
+      return new NextResponse(response.body, {
         headers: {
           "Content-Type": contentType,
           "Cache-Control": "public, max-age=3600, s-maxage=86400",
@@ -38,8 +37,9 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
         },
       });
     }
-  } finally {
-    clearTimeout(timeout);
+    await response.body?.cancel();
+  } catch {
+    console.warn("arxiv.document.request_failed", { format });
   }
 
   return NextResponse.json({ error: "Document unavailable" }, { status: 502 });

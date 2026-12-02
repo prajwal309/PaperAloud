@@ -19,6 +19,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.doUnmock("next/server");
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -116,7 +117,61 @@ function healthyArxiv(url: string) {
   return new Response(feed);
 }
 
+describe("production health", () => {
+  it("distinguishes missing configuration, an empty database, and an initialized snapshot", async () => {
+    const { arxiv } = mockServices(healthyArxiv);
+    vi.doMock("next/server", () => ({ connection: async () => {} }));
+    const { GET } = await import("../app/api/health/route");
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", undefined);
+    const missing = await GET();
+    expect(missing.status).toBe(503);
+    expect(await missing.json()).toEqual({
+      redis: "not_configured", snapshotAvailable: false, lastSuccessfulArxivRefresh: null,
+    });
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "test-redis-token");
+    const empty = await GET();
+    expect(empty.status).toBe(503);
+    expect(await empty.json()).toEqual({
+      redis: "connected", snapshotAvailable: false, lastSuccessfulArxivRefresh: null,
+    });
+    expect(arxiv).not.toHaveBeenCalled();
+    await research.refreshPublications();
+    const healthy = await GET();
+    expect(healthy.status).toBe(200);
+    expect(healthy.headers.get("cache-control")).toBe("no-store");
+    expect(await healthy.json()).toEqual({
+      redis: "connected", snapshotAvailable: true, lastSuccessfulArxivRefresh: new Date().toISOString(),
+    });
+  });
+
+  it("redacts Redis authentication failures from the health response and logs", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("test-redis-token", { status: 401 })));
+    vi.doMock("next/server", () => ({ connection: async () => {} }));
+    const { GET } = await import("../app/api/health/route");
+    const response = await GET();
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      redis: "unavailable", snapshotAvailable: false, lastSuccessfulArxivRefresh: null,
+    });
+    expect(warn).toHaveBeenCalledExactlyOnceWith("research.health.failed", {
+      source: "redis", code: "http_error", status: 401,
+    });
+  });
+});
+
 describe("scheduled arXiv refresh", () => {
+  it("recovers from a network rejection and malformed RSS on the same UTC day", async () => {
+    const { arxiv } = mockServices(healthyArxiv);
+    arxiv.mockRejectedValueOnce(new Error("network failure"))
+      .mockImplementationOnce(() => new Response("<rss><channel></rss>"));
+    await expect(research.refreshPublications()).rejects.toThrow("RSS request failed or timed out");
+    await vi.advanceTimersByTimeAsync(65000);
+    await expect(research.refreshPublications()).rejects.toThrow("malformed RSS");
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(await research.refreshPublications()).toEqual({ refreshed: true, count: 3 });
+  });
+
   it("schedules one Vercel trigger at 07:00 UTC on weekdays", () => {
     expect(vercelConfig.crons).toEqual([{ path: "/api/refresh-arxiv", schedule: "0 7 * * 1-5" }]);
   });
@@ -218,15 +273,23 @@ describe("scheduled arXiv refresh", () => {
       expect(attemptTimes[2] - attemptTimes[1]).toBe(6000);
     }
     if (status !== 200) {
-      expect(warn).toHaveBeenCalledWith("arXiv request failed", expect.objectContaining({
+      expect(warn).toHaveBeenCalledWith("arxiv.rss.http_error", expect.objectContaining({
         status,
-        headers: expect.objectContaining({ "x-request-id": "test-request" }),
-        body: "upstream diagnostic",
+        attempt: 1,
+        retryAfterMs: 4000,
       }));
     }
     const requests = arxiv.mock.calls.length;
     expect(await research.refreshPublications()).toEqual({ refreshed: false });
     expect(arxiv).toHaveBeenCalledTimes(requests);
+
+    failed = false;
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(await research.refreshPublications()).toEqual({ refreshed: true, count: 3 });
+    expect(arxiv).toHaveBeenCalledTimes(requests + 1);
+    await vi.advanceTimersByTimeAsync(65000);
+    expect(await research.refreshPublications()).toEqual({ refreshed: false });
+    expect(arxiv).toHaveBeenCalledTimes(requests + 1);
   });
 
   it("keeps seven distinct announcement days across holidays and deduplicates revised papers persistently", async () => {

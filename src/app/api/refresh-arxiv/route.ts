@@ -1,5 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { refreshPublications } from "../../../lib/research";
+import { refreshPublications, researchErrorDetails } from "../../../lib/research";
 
 export const maxDuration = 60;
 
@@ -17,9 +17,12 @@ export async function GET(request: Request) {
   }
 
   try {
-    return Response.json(await refreshPublications(), { headers: responseHeaders });
+    const result = await refreshPublications();
+    console.info("arxiv.refresh.completed", result);
+    return Response.json(result, { headers: responseHeaders });
   } catch (error) {
-    console.warn("Scheduled arXiv refresh failed", error);
-    return Response.json({ error: "arXiv refresh failed" }, { status: 503, headers: responseHeaders });
+    const details = researchErrorDetails(error);
+    console.warn("arxiv.refresh.failed", details);
+    return Response.json({ error: "arXiv refresh failed", ...details }, { status: 503, headers: responseHeaders });
   }
 }

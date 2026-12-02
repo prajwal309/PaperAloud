@@ -4,7 +4,20 @@ import { join } from "node:path";
 
 const SNAPSHOT_KEY = "paperaloud:arxiv:v1:snapshot";
 const RETRY_KEY = "paperaloud:arxiv:v1:retry-after";
-const CLAIM_TTL_SECONDS = 172800;
+const LEASE_KEY = "paperaloud:arxiv:v1:refresh-lease";
+// Outlasts the refresh route's 60-second execution budget, including a killed invocation.
+const LEASE_SECONDS = 65;
+
+export class ResearchStoreError extends Error {
+  constructor(readonly code: "not_configured" | "unavailable" | "http_error" | "command_failed", readonly status?: number) {
+    super(code === "not_configured" ? "PaperAloud Redis is not configured" : "PaperAloud Redis request failed");
+  }
+}
+
+export function redisConfigured(): boolean {
+  const url = process.env.UPSTASH_REDIS_REST_URL;
+  return Boolean(url?.startsWith("https://") && process.env.UPSTASH_REDIS_REST_TOKEN);
+}
 
 function localCacheEnabled(): boolean {
   return process.env.NODE_ENV === "development" && !process.env.VERCEL &&
@@ -38,20 +51,26 @@ async function writeLocal(name: string, value: string): Promise<void> {
 async function redis(command: (string | number)[]): Promise<string | null> {
   const url = process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url?.startsWith("https://") || !token) throw new Error("PaperAloud Redis is not configured");
+  if (!url || !token || !redisConfigured()) throw new ResearchStoreError("not_configured");
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(command),
-    cache: "no-store",
-    redirect: "error",
-    signal: AbortSignal.timeout(5000),
-  });
-  if (!response.ok) throw new Error(`PaperAloud Redis returned HTTP ${response.status}`);
-  const { result, error } = await response.json();
-  if (error || (result !== null && typeof result !== "string")) {
-    throw new Error(`PaperAloud Redis ${command[0]} failed`);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(command),
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+  } catch {
+    throw new ResearchStoreError("unavailable");
+  }
+  if (!response.ok) throw new ResearchStoreError("http_error", response.status);
+  const data = await response.json().catch(() => null);
+  const result = data?.result;
+  if (data?.error || (result !== null && typeof result !== "string")) {
+    throw new ResearchStoreError("command_failed");
   }
   return result;
 }
@@ -76,19 +95,16 @@ export async function deferRefresh(seconds: number): Promise<void> {
   }
 }
 
-export async function claimRefresh(day: string): Promise<boolean> {
+let localLeaseUntil = 0;
+
+export async function claimRefresh(): Promise<boolean> {
   if (localCacheEnabled()) {
-    await mkdir(localPath(""), { recursive: true });
-    try {
-      await writeFile(localPath(`refresh-${day}`), "", { flag: "wx" });
-      return true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
-      throw error;
-    }
+    if (localLeaseUntil > Date.now()) return false;
+    localLeaseUntil = Date.now() + LEASE_SECONDS * 1000;
+    return true;
   }
-  const result = await redis(["SET", `paperaloud:arxiv:v1:refresh:${day}`, "1", "NX", "EX", CLAIM_TTL_SECONDS]);
-  if (result !== null && result !== "OK") throw new Error("PaperAloud Redis did not acknowledge the refresh claim");
+  const result = await redis(["SET", LEASE_KEY, "1", "NX", "EX", LEASE_SECONDS]);
+  if (result !== null && result !== "OK") throw new ResearchStoreError("command_failed");
   return result === "OK";
 }
 
