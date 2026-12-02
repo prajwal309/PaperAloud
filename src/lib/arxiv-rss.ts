@@ -11,7 +11,7 @@ export type RssPublication = Omit<Publication, "topic"> & { listingDate: string;
 type Field = { name: string; uri: string; text: string };
 type Item = Map<string, string[]>;
 
-function articleId(raw: string) {
+export function articleId(raw: string) {
   return raw.replace(/^oai:arxiv\.org:|^arxiv:\s*|^https?:\/\/(?:www\.)?arxiv\.org\/abs\//i, "").match(ARTICLE_ID);
 }
 

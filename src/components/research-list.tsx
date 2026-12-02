@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Bookmark, ChevronDown, Cloud, ExternalLink, Files, Globe, Orbit, Sun, Telescope } from "lucide-react";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Publication, ResearchTopic } from "@/lib/research";
-import { formatListingDate } from "@/lib/listing-dates";
+import { paperDateLabel } from "@/lib/listing-dates";
 import { useLibrary } from "@/lib/library";
 import { estimateAbstractDuration, metadataDocument } from "@/lib/narration/abstract";
 import { getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/narration/duration-cache";
@@ -94,8 +94,8 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
         return (
           <article className="paper-row" key={paper.id}>
             <div className="grid grid-cols-[minmax(0,1fr)_38px] gap-4 md:grid-cols-[112px_minmax(0,1fr)_38px]">
-              <time className="col-start-1 row-start-1 pt-1 text-xs leading-5 text-[var(--muted)] md:col-start-1 md:row-start-1" dateTime={paper.listingDate}>
-                {paper.listingDate ? formatListingDate(paper.listingDate) : "Listing date unavailable"}
+              <time className="col-start-1 row-start-1 pt-1 text-xs leading-5 text-[var(--muted)] md:col-start-1 md:row-start-1" dateTime={paper.listingDate ?? paper.submitted}>
+                {paperDateLabel(paper.listingDate, paper.submitted)}
               </time>
               <div className="col-span-2 col-start-1 row-start-2 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--accent)]">
