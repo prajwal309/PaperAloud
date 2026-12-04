@@ -1,4 +1,5 @@
 import Link from "next/link";
+import Image from "next/image";
 import { ArrowUpRight } from "lucide-react";
 
 export const metadata = { title: "Developer" };
@@ -24,8 +25,14 @@ export default function DeveloperPage() {
           </div>
         </div>
         <aside className="border border-[var(--line)] bg-[var(--surface)] p-6 md:p-7">
-          <div className="flex h-14 w-14 items-center justify-center border border-[var(--champagne)] bg-[var(--paper)] font-serif text-xl text-[var(--burgundy)]" aria-hidden="true">
-            PN
+          <div className="relative overflow-hidden rounded border border-[var(--champagne)]">
+            <Image
+              src="/images/developer.jpg"
+              alt="Prajwal Niraula"
+              width={280}
+              height={280}
+              className="aspect-square w-full object-cover"
+            />
           </div>
           <h2 className="mt-5 font-sans text-2xl font-medium">Prajwal Niraula</h2>
           <p className="mt-2 text-sm leading-6 text-[var(--muted)]">

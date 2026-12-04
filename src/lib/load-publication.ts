@@ -1,6 +1,6 @@
 import { getCachedDocument, cacheDocument } from "./document-cache";
 import { extractArxivHtml } from "./html-extractor";
-import { extractPdfDocument } from "./pdf-extractor";
+import { extractPdfDocument, PDF_EXTRACTION_VERSION } from "./pdf-extractor";
 import type { ScientificDocument } from "./document-schema";
 import type { Publication } from "./research";
 
@@ -8,7 +8,8 @@ export async function loadPublication(publication: Publication, signal: AbortSig
   const cached = await getCachedDocument(publication.id);
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
   if (cached && (!requireConclusion || cached.conclusionSections !== undefined) &&
-      (cached.adapter !== "arxiv-html" || cached.mathMarkupVersion === 2)) return cached;
+      (cached.adapter !== "arxiv-html" || cached.mathMarkupVersion === 2) &&
+      (cached.adapter !== "pdfjs" || cached.pdfExtractionVersion === PDF_EXTRACTION_VERSION)) return cached;
 
   const htmlResponse = await fetch(`/api/document/${encodeURIComponent(publication.arxivId)}?format=html`, { signal });
   let document: ScientificDocument;

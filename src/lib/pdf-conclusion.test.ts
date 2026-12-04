@@ -3,7 +3,7 @@ import { extractPdfDocument } from "./pdf-extractor";
 import { extractConclusionNarration } from "./narration/conclusion";
 import type { Publication } from "./research";
 
-type Item = { str: string; transform: number[]; width: number };
+type Item = { str: string; transform: number[]; width: number; fontName?: string };
 const state = vi.hoisted(() => ({ pages: [] as Item[][] }));
 vi.mock("pdfjs-dist/legacy/build/pdf.mjs", () => ({
   GlobalWorkerOptions: {},
@@ -51,5 +51,72 @@ describe("PDF conclusion boundaries", () => {
   it("reports unavailable when there is no reliable closing section", async () => {
     state.pages = [[item("6 Conclusion", 40, 700), item("Text of uncertain extent.", 40, 680)]];
     expect((await narration()).source).toBe("unavailable");
+  });
+});
+
+describe("PDF section extraction", () => {
+  it("accepts consecutive numbers, recovers joined titles, and keeps rejected candidates as text", async () => {
+    const heading = (text: string, y: number) => ({ ...item(text, 40, y), fontName: "heading" });
+    state.pages = [[
+      heading("Abstract", 770),
+      item("Abstract text.", 40, 750),
+      heading("250 G, both lower than the values obtained", 730),
+      heading("1. Introduction2. Methodology", 710),
+      heading("2.2. Premature subsection", 690),
+      heading("2.1. First subsection", 670),
+      heading("2.1. Duplicate subsection", 650),
+      heading("2.2. Second subsection", 630),
+      heading("4. Later candidate", 610),
+      heading("250 G, both lower than the values obtained", 590),
+      heading("3. Results", 570),
+      heading("4. Conclusions", 550),
+      heading("Appendix A: Molecular hydrogen abundanceAppendix B: Ionisation fraction", 530),
+      item("Appendix text.", 40, 510),
+    ]];
+
+    const result = await extractPdfDocument(new ArrayBuffer(1), paper);
+    expect(result.sections.map(({ title }) => title)).toEqual([
+      "Abstract", "1. Introduction", "2. Methodology", "2.1. First subsection",
+      "2.2. Second subsection", "3. Results", "4. Conclusions",
+      "Appendix A: Molecular hydrogen abundance", "Appendix B: Ionisation fraction",
+    ]);
+    expect(result.sections[0].paragraphs.map(({ text }) => text)).toContain("250 G, both lower than the values obtained");
+    expect(result.sections[4].paragraphs.map(({ text }) => text)).toEqual([
+      "4. Later candidate", "250 G, both lower than the values obtained",
+    ]);
+  });
+
+  it("starts at the abstract and reads the body columns in order", async () => {
+    state.pages = [[
+      item("Letter to the Editor", 200, 790),
+      item("Paper title", 200, 760),
+      item("1 University of Example", 40, 740),
+      item("ABSTRACT", 265, 700, 70),
+      item("The abstract spans the page.", 40, 680, 510),
+      { ...item("1. Introduction", 40, 650), fontName: "heading" },
+      { ...item("2. Methodology", 315, 650), fontName: "heading" },
+      item("Introduction text.", 40, 630, 245),
+      item("Methodology text.", 315, 630, 245),
+      { ...item("250 G, both lower than the values obtained", 40, 610, 245), fontName: "body" },
+      item("2.1. Model assumptions", 315, 610),
+      item("Assumptions text.", 315, 590),
+    ], [
+      item("Appendix D: Profiles", 40, 765),
+      item("D.1. Temperature and density", 40, 735),
+      item("Profile text.", 40, 715),
+    ]];
+    const result = await extractPdfDocument(new ArrayBuffer(1), paper);
+    expect(result.sections.map(({ title, level }) => [title, level])).toEqual([
+      ["Abstract", 1],
+      ["1. Introduction", 1],
+      ["2. Methodology", 1],
+      ["2.1. Model assumptions", 2],
+      ["Appendix D: Profiles", 1],
+      ["D.1. Temperature and density", 2],
+    ]);
+    expect(result.sections[0].paragraphs.map(({ text }) => text)).toEqual(["The abstract spans the page."]);
+    expect(result.sections[1].paragraphs.map(({ text }) => text)).toEqual([
+      "Introduction text.", "250 G, both lower than the values obtained",
+    ]);
   });
 });

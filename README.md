@@ -58,8 +58,11 @@ npm run lint
 npm test
 npx tsc --noEmit
 npm run build
+npm run test:production
 npm run start
 ```
+
+The production integration test starts an isolated copy of the build with fixture upstream responses. It checks shared caching, expiration, stale responses, and recovery without credentials.
 
 The production build uses Next.js Webpack mode for reliable worker and WASM asset bundling. Build and test results do not replace device-specific speech benchmarking or a human review of scientific pronunciation and extracted paper text.
 
@@ -69,7 +72,7 @@ PaperAloud is a Next.js, TypeScript, and React application intended for standard
 
 Recent announcements come from the official Earth and Planetary Astrophysics RSS feed. Discover also includes up to 250 recent submissions from the official arXiv Atom API, with public announcement dates from RSS and the arXiv recent listing when available. These sources cover different time windows. Older entries without an authoritative announcement date display their submission date, and older direct PaperAloud links use a cached lookup by arXiv ID.
 
-Next.js Data Cache shares validated responses across Home, Discover, listing dates, and publication and reading pages. The 3,600-second interval is request-driven. After it elapses, the next request can serve the previous valid response while Next.js revalidates in the background. If a source fails, another source can still populate the feed, and failed responses never replace valid cached data. A cold deployment or region with no cache and no reachable arXiv source displays the existing feed-unavailable state. The Data Cache is evictable and does not act as an archival database.
+Next.js Data Cache shares validated responses across Home, Discover, listing dates, and publication and reading pages. The 3,600-second interval is request-driven. After it elapses, the next request can serve the previous valid response while Next.js revalidates in the background. If a source fails, another source can still populate the feed, and failed responses never replace valid cached data. A cold deployment or region with no cache and no reachable arXiv source displays the existing feed-unavailable state. The Data Cache is evictable. Each server instance coalesces identical requests and spaces arXiv requests by at least three seconds. Independently cold Vercel instances can still overlap cache fills.
 
 Deploy with the Next.js preset, Node.js 22.x, `npm ci`, and `npm run build`. Remove the obsolete `CRON_SECRET` and `UPSTASH_REDIS_REST_*` settings from the PaperAloud project when they are unused. The only feed settings are optional `PAPERALOUD_SITE_URL` and `PAPERALOUD_ARXIV_CONTACT`, used for the arXiv User-Agent. After deployment, open Home, Discover, and `/api/listing-dates`. Check that older papers can be opened and that announcement dates and submission dates are shown separately. Upstream 403, 429, and 5xx responses appear in function logs as `arxiv.upstream.http_error`.
 

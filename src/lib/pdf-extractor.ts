@@ -7,6 +7,21 @@ import type {
 } from "./document-schema";
 import type { Publication } from "./research";
 import { isConclusionHeading, isConclusionStopHeading, normalizeSectionHeading } from "./narration/headings";
+import { isValidHeadingText } from "./section-heading-detection";
+import {
+  analyzePageStructure,
+  reconstructReadingOrder,
+  filterHeadersAndFooters,
+} from "./pdf-text-extraction";
+
+export const PDF_EXTRACTION_VERSION = 2;
+
+const inlineAbstractPattern = /^abstract\s*(?:[—–:]|[.-]\s+)\s*(\S.*)$/i;
+const inlineAcknowledgmentsPattern = /^acknowledg(?:e)?ments?[.:]\s*(\S.*)$/i;
+const abstractHeading = /^abstract$/i;
+const appendixHeading = /^Appendix\s+([A-Z])(?:[.:](?:\s|$)|\s|$)/i;
+const sectionNumberPattern = /^(\d+(?:\.\d+)*)\.?\s+/;
+const appendixSubheading = /^([A-Z])((?:\.\d+)+)\.?\s+(.+)$/;
 
 type TextItem = { str: string; hasEOL?: boolean; transform?: number[]; width?: number };
 
@@ -72,10 +87,10 @@ function pdfConclusionStructure(pages: { lines: string[]; reliable: boolean }[])
   pages.forEach(({ lines, reliable }, pageIndex) => {
     if (!reliable && activeLevel !== undefined) unsafe = true;
     for (const [index, line] of lines.entries()) {
-      const stop = isConclusionStopHeading(line) &&
+      const stop = inlineAcknowledgmentsPattern.test(line) || (isConclusionStopHeading(line) &&
         (!/^appendix\b/i.test(normalizeSectionHeading(line)) ||
           /^appendix(?:\s+[a-z0-9]+)?(?:\s*[:—–.-]\s*\S.*)?$/i.test(normalizeSectionHeading(line)) ||
-          /^appendix\s+[A-Z0-9]+\s+[A-Z][^.!?]*$/.test(normalizeSectionHeading(line)));
+          /^appendix\s+[A-Z0-9]+\s+[A-Z][^.!?]*$/.test(normalizeSectionHeading(line))));
       if (isConclusionHeading(line) || stop || isPdfSectionHeading(line)) {
         const sectionNumber = line.match(/^\d+(?:\.\d+)*/)?.[0];
         const level = sectionNumber ? sectionNumber.split(".").length : 1;
@@ -107,12 +122,84 @@ function pdfConclusionStructure(pages: { lines: string[]; reliable: boolean }[])
 }
 
 export function isPdfSectionHeading(line: string): boolean {
-  return isConclusionHeading(line) ||
-    /^(?:abstract|references|bibliography|acknowledg(?:e)?ments?|appendix(?:\s+[a-z0-9]+)?|appendices|supplement(?:al|ary)(?:\s+(?:information|materials?))?)$/i.test(normalizeSectionHeading(line)) || (
-    /^(?:[A-Z][A-Z0-9 .,&-]{3,80}|(?:\d+(?:\.\d+)*\.?)\s+[A-Z][A-Za-z])/u.test(line) &&
-    line.length < 120 &&
-    !/[.!?]$/.test(line)
-  );
+  // First check conclusion headings and special sections
+  if (isConclusionHeading(line) ||
+    /^(?:abstract|references|bibliography|acknowledg(?:e)?ments?|appendix(?:\s+(?:[a-z]|\d+))?|appendices|supplement(?:al|ary)(?:\s+(?:information|materials?))?)$/i.test(normalizeSectionHeading(line))) {
+    return true;
+  }
+
+  // Handle appendix-style headings like "Appendix A: Additional Analysis"
+  if (appendixHeading.test(line)) {
+    return true;
+  }
+
+  // Handle single-letter appendix headings like "A. Additional Analysis"
+  if (/^[A-Z](?:\.|:)\s+/.test(line) && line.length < 120) {
+    // Extract the text after "A."
+    const appendixText = line.replace(/^[A-Z](?:\.|:)\s+/, "").trim();
+    if (appendixText.length >= 6 && isValidHeadingText(appendixText)) {
+      return true;
+    }
+  }
+
+  // Reject lines ending with ? or !
+  if (/[!?]$/.test(line)) {
+    return false;
+  }
+
+  const sectionNum = line.match(sectionNumberPattern);
+  if (sectionNum) {
+    const headingText = line.slice(sectionNum[0].length).trim();
+    if (/^[a-z]/.test(headingText) || /^[a-z]+\s+(?:the|a|this|that|their|these)\b/i.test(headingText)) {
+      return false;
+    }
+    const hasNumberSeparator = sectionNum[0].trimEnd().endsWith(".");
+    const startsWithUnit = /^(hours?|days?|months?|years?|percent|degrees?|meters?|kilometers?|centimeters?|miles?|seconds?|minutes?|fahrenheit|celsius|kelvin|gauss|tesla|joules?|watts?|volts?|amperes?|hertz|pascals?|bars?|atm)\b/i.test(headingText);
+    return (hasNumberSeparator || !startsWithUnit) && isValidHeadingText(headingText);
+  }
+
+  // Also handle headings without numbers but that look like section titles
+  // (e.g., "Introduction", "Methods", "Results", "Discussion")
+  if (line.length < 120 && !/[.!?]$/.test(line) && isValidHeadingText(line)) {
+    // Known section-like words that often appear as top-level headings
+    if (/^(abstract|introduction|methods?|results?|discussion|conclusions?|references|acknowledgments?|appendix)$/i.test(line)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function followsNumbering(previous: number[], next: number[]): boolean {
+  const depth = next.length - 1;
+  return next.slice(0, depth).every((number, index) => number === previous[index]) &&
+    next[depth] === (previous[depth] ?? 0) + 1;
+}
+
+function splitJoinedHeadings(text: string): string[] {
+  if (!sectionNumberPattern.test(text) && !appendixHeading.test(text)) return [text];
+
+  const headings: string[] = [];
+  let start = 0;
+  const joins = text.matchAll(/(?<=\p{L})\s*(?=(?:\d+\.\s+[A-Z]|Appendix\s+[A-Z][.:]\s+))/gu);
+  for (const { index } of joins) {
+    const left = text.slice(start, index).trim();
+    const right = text.slice(index).trimStart();
+    const leftNumber = left.match(sectionNumberPattern)?.[1];
+    const rightNumber = right.match(sectionNumberPattern)?.[1];
+    const leftAppendix = left.match(appendixHeading)?.[1]?.toUpperCase();
+    const rightAppendix = right.match(appendixHeading)?.[1]?.toUpperCase();
+    const consecutiveNumbers = leftNumber && rightNumber && !leftNumber.includes(".") &&
+      !rightNumber.includes(".") && Number(rightNumber) === Number(leftNumber) + 1;
+    const consecutiveAppendices = leftAppendix !== undefined && rightAppendix !== undefined &&
+      rightAppendix.charCodeAt(0) === leftAppendix.charCodeAt(0) + 1;
+    if ((consecutiveNumbers || consecutiveAppendices) && isPdfSectionHeading(left) && isPdfSectionHeading(right)) {
+      headings.push(left);
+      start = index;
+    }
+  }
+  headings.push(text.slice(start).trim());
+  return headings;
 }
 
 export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publication): Promise<ScientificDocument> {
@@ -131,26 +218,28 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
   const conclusionPages: { lines: string[]; reliable: boolean }[] = [];
   let ambiguous = false;
   let scannedPages = 0;
+  let sectionPath: number[] = [];
+  let mainHeadingFont: string | undefined;
+  let activeAppendix: string | undefined;
+  let appendixPath: number[] = [];
 
   for (let pageNumber = 1; pageNumber <= numPages; pageNumber += 1) {
     const page = await pdf.getPage(pageNumber);
     const text = await page.getTextContent();
     const items = text.items as TextItem[];
-    conclusionPages.push(conclusionLines(items, page.getViewport({ scale: 1 }).width));
-    const lineGroups = new Map<string, string[]>();
 
-    for (const item of items) {
-      if (!item.str?.trim()) continue;
-      const y = item.transform ? Math.round(item.transform[5]) : 0;
-      const key = String(y);
-      if (!lineGroups.has(key)) lineGroups.set(key, []);
-      lineGroups.get(key)?.push(item.str);
+    // Use new column-aware text extraction
+    const pageStructure = analyzePageStructure(items, page.getViewport({ scale: 1 }).width);
+    let lines = filterHeadersAndFooters(reconstructReadingOrder(pageStructure), pageNumber, numPages)
+      .filter(({ text }) => Boolean(text))
+      .flatMap(({ text, fontName }) => splitJoinedHeadings(text).map((heading) => ({ text: heading, fontName })));
+    if (pageNumber === 1) {
+      const abstractIndex = lines.findIndex(({ text }) => abstractHeading.test(text) || inlineAbstractPattern.test(text));
+      if (abstractIndex >= 0) lines = lines.slice(abstractIndex);
     }
 
-    const lines = [...lineGroups.entries()]
-      .sort((a, b) => Number(b[0]) - Number(a[0]))
-      .map(([, values]) => values.join(" ").replace(/\u00ad/g, "").replace(/\s+/g, " ").trim())
-      .filter(Boolean);
+    // Also pass to conclusionLines for backward compatibility with conclusion section detection
+    conclusionPages.push(conclusionLines(items, page.getViewport({ scale: 1 }).width));
 
     if (lines.length === 0) scannedPages += 1;
 
@@ -161,31 +250,53 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
       paragraphs: [],
       subsections: [],
     };
-    if (sections.length === 0) sections.push(currentSection);
 
     for (let index = 0; index < lines.length; index += 1) {
-      const line = lines[index];
-      const inlineAbstract = line.match(/^abstract\s*(?:[—–:]|[.-]\s+)\s*(\S.*)$/i);
-      const heading = Boolean(inlineAbstract) || isPdfSectionHeading(line);
+      const { text: line, fontName } = lines[index];
+      const inlineAbstract = line.match(inlineAbstractPattern);
+      const inlineAcknowledgments = line.match(inlineAcknowledgmentsPattern);
+      const numbered = line.match(sectionNumberPattern)?.[1].split(".").map(Number);
+      const appendixChild = line.match(appendixSubheading);
+      const appendixNumber = appendixChild?.[2].slice(1).split(".").map(Number);
+      const appendix = line.match(appendixHeading)?.[1]?.toUpperCase();
+      const main = numbered?.length === 1;
+      const similarFont = !mainHeadingFont || !fontName || mainHeadingFont === fontName;
+      const plausibleNumber = !numbered || (
+        !activeAppendix && followsNumbering(sectionPath, numbered) &&
+        (!main || similarFont || /^\d+\.\s/.test(line))
+      );
+      const heading = appendixChild && appendixNumber
+        ? appendixChild[1] === activeAppendix && followsNumbering(appendixPath, appendixNumber) &&
+          isValidHeadingText(appendixChild[3])
+        : Boolean(inlineAbstract || inlineAcknowledgments) || (plausibleNumber && isPdfSectionHeading(line));
       if (heading) {
-        const sectionNumber = line.match(/^\d+(?:\.\d+)*/)?.[0];
+        if (numbered) sectionPath = numbered;
+        if (main) mainHeadingFont ??= fontName;
+        if (appendix) {
+          activeAppendix = appendix;
+          appendixPath = [];
+        }
+        if (appendixNumber) appendixPath = appendixNumber;
+        const title = inlineAbstract || abstractHeading.test(line) ? "Abstract" : line;
         currentSection = {
           id: `section-${sections.length + 1}`,
-          title: inlineAbstract ? "Abstract" : line,
-          level: sectionNumber ? sectionNumber.split(".").length : 1,
+          title: inlineAcknowledgments ? "Acknowledgments" : title,
+          level: appendixChild ? appendixChild[2].split(".").length : numbered?.length ?? 1,
           paragraphs: [],
           subsections: [],
           sourcePage: pageNumber,
         };
         sections.push(currentSection);
-        if (inlineAbstract) {
+        const inlineBody = inlineAbstract?.[1] ?? inlineAcknowledgments?.[1];
+        if (inlineBody) {
           currentSection.paragraphs.push({
             id: `p-${pageNumber}-${index + 1}`,
-            text: inlineAbstract[1],
+            text: inlineBody,
             sourcePage: pageNumber,
           });
         }
       } else {
+        if (sections.length === 0) sections.push(currentSection);
         const paragraph: DocumentParagraph = {
           id: `p-${pageNumber}-${index + 1}`,
           text: line,
@@ -227,11 +338,12 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
     warnings.push({ code: "ambiguous-reading-order", message: "Reading order may require review in multi-column or complex layouts." });
   }
 
-  const referencesIndex = sections.findIndex((section) => /references|bibliography/i.test(section.title));
+  const referencesIndex = sections.findIndex((section) => /^(?:references|bibliography)$/i.test(normalizeSectionHeading(section.title)));
 
   return {
     id: publication.id,
     adapter: "pdfjs",
+    pdfExtractionVersion: PDF_EXTRACTION_VERSION,
     metadata: {
       identifier: publication.arxivId,
       title: publication.title,
@@ -247,7 +359,7 @@ export async function extractPdfDocument(pdfData: ArrayBuffer, publication: Publ
     tables,
     references: referencesIndex >= 0 ? sections[referencesIndex].paragraphs : [],
     citations: [],
-    appendices: sections.filter((section) => /appendix/i.test(section.title)),
+    appendices: sections.filter((section) => appendixHeading.test(section.title) || /^(?:appendix|appendices)$/i.test(section.title)),
     footnotes: [],
     mathExpressions: [],
     warnings,

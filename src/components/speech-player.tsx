@@ -17,6 +17,7 @@ import { hasAccessibleFullText } from "@/lib/narration/prepare";
 import { locateTime, segmentDuration, timeline } from "@/lib/speech/buffering";
 import type { SpeechSegment } from "@/lib/speech/segments";
 import { loadPublication } from "@/lib/load-publication";
+import { PDF_EXTRACTION_VERSION } from "@/lib/pdf-extractor";
 import { speechPerformance } from "@/lib/speech/performance";
 import { cacheDuration } from "@/lib/narration/duration-cache";
 import { estimateAvailableDurations } from "@/lib/narration/duration";
@@ -530,8 +531,9 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     paperAuthors: string[],
     load: (signal: AbortSignal) => Promise<ScientificDocument>,
     narrationMode: NarrationMode = "full",
+    extractionVersion = PDF_EXTRACTION_VERSION,
   ) => {
-    const requestKey = JSON.stringify([requestedDocumentId, narrationMode]);
+    const requestKey = JSON.stringify([requestedDocumentId, narrationMode, extractionVersion]);
     if (activeRequestRef.current === requestKey) {
       if (!wantsPlaybackRef.current) {
         wantsPlaybackRef.current = true;
@@ -593,7 +595,8 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
         speechPerformance({ stage: "document-ready", session: generation, durationMs: performance.now() - retrievalStarted });
         setStatus(narrationMode === "conclusion" ? "Preparing conclusion…" : narrationMode === "abstract" ? "Preparing abstract…" : "Preparing narration…");
         const preparationStarted = performance.now();
-        const progressKey = `${document.id}:${document.metadata.version ?? ""}:${narrationMode}${narrationMode === "full" ? ":introduction-v2" : ""}`;
+        const pdfRevision = document.pdfExtractionVersion === undefined ? "" : `:pdf-v${document.pdfExtractionVersion}`;
+        const progressKey = `${document.id}:${document.metadata.version ?? ""}:${narrationMode}${narrationMode === "full" ? ":introduction-v2" : ""}${pdfRevision}`;
         const saved = progressByModeRef.current.get(progressKey);
         const resumeIndex = saved?.finished ? 0 : saved?.index ?? 0;
         const resumeOffset = saved?.finished ? 0 : saved?.offset ?? 0;
@@ -703,7 +706,8 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
   }, [begin]);
 
   const listenDocument = useCallback((document: ScientificDocument, narrationMode: NarrationMode = "full") => {
-    begin(document.id, document.metadata.title, document.metadata.authors, async () => document, narrationMode);
+    begin(document.id, document.metadata.title, document.metadata.authors, async () => document, narrationMode,
+      document.pdfExtractionVersion ?? PDF_EXTRACTION_VERSION);
   }, [begin]);
 
   const pause = useCallback(() => {

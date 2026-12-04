@@ -62,6 +62,7 @@ export type ScientificDocument = {
   sections: DocumentSection[];
   conclusionSections?: DocumentSection[];
   mathMarkupVersion?: number;
+  pdfExtractionVersion?: number;
   figures: DocumentFigure[];
   tables: DocumentTable[];
   references: DocumentParagraph[];
