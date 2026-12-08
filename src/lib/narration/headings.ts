@@ -36,9 +36,18 @@ export function normalizeSectionHeading(title: string): string {
     .trim();
 }
 
-export function isConclusionStopHeading(title: string): boolean {
+const appendixHeading = /^(?:appendix|appendices)\b/i;
+const referenceHeading = /^(?:references?|bibliograph(?:y|ies))$/i;
+
+export function isAppendixOrReferences(title: string): boolean {
   const heading = normalizeSectionHeading(title);
-  return /^(?:appendix(?:\s+[a-z0-9]+)?(?:\b.*)?|appendices|acknowledg(?:e)?ments?|references?|bibliography|supplement(?:al|ary)(?:\s+(?:information|materials?))?|(?:data|code)(?:\s+and\s+(?:data|code))?\s+availability(?:\s+statement)?|author\s+contributions?|funding(?:\s+statement)?|conflicts?\s+of\s+interest|competing\s+interests?)$/i.test(heading);
+  return appendixHeading.test(heading) || referenceHeading.test(heading);
+}
+
+export function isClosingBackMatter(title: string): boolean {
+  const heading = normalizeSectionHeading(title).replace(/&/g, "and").replace(/\s+/g, " ");
+  return isAppendixOrReferences(title) ||
+    /^(?:acknowledg(?:e)?ments?|(?:data|code)(?:\s+and\s+(?:data|code))?\s+availability(?:\s+statements?)?|authors?[’']?\s+contributions?(?:\s+statements?)?|funding(?:\s+statements?)?|(?:declaration of )?conflicts?\s+of\s+interest(?:\s+statements?)?|(?:declaration of )?competing\s+interests?|supplement(?:al|ary)(?:\s+(?:information|materials?))?)$/i.test(heading);
 }
 
 export function isConclusionHeading(title: string): boolean {

@@ -729,7 +729,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     begin(paper.id, paper.title, paper.authors, (signal) =>
       narrationMode === "abstract" && paper.abstract.trim()
         ? Promise.resolve(metadataDocument(paper))
-        : loadPublication(paper, signal, narrationMode === "conclusion"), narrationMode);
+        : loadPublication(paper, signal), narrationMode);
   }, [begin]);
 
   const listenDocument = useCallback((document: ScientificDocument, narrationMode: NarrationMode = "full") => {

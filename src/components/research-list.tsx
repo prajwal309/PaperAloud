@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { Bookmark, ChevronDown, Cloud, ExternalLink, Files, Globe, Orbit, Sun, Telescope } from "lucide-react";
-import { useMemo, useState, useSyncExternalStore } from "react";
-import type { Publication, ResearchTopic } from "@/lib/research";
-import { paperDateLabel } from "@/lib/listing-dates";
-import { useLibrary } from "@/lib/library";
-import { estimateAbstractDuration, metadataDocument } from "@/lib/narration/abstract";
-import { getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "@/lib/narration/duration-cache";
+import { ChevronDown, Cloud, ExternalLink, Files, Globe, Headphones, Orbit, Sun, Telescope } from "lucide-react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import type { Publication, ResearchTopic } from "../lib/research";
+import { formatListingDate, paperDateLabel } from "../lib/listing-dates";
+import { normalizeListeningPaper } from "../lib/listening/policy";
+import { listeningTotal, orderPublications, publicationDay } from "../lib/research-list-order";
+import { estimateAbstractDuration, metadataDocument } from "../lib/narration/abstract";
+import { getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "../lib/narration/duration-cache";
 import { AuthorList } from "./author-list";
 import { useSpeechPlayer } from "./speech-player";
 import { ListeningModes } from "./listening-modes";
@@ -40,25 +41,69 @@ const filters = [
   { label: "Habitability", icon: Globe },
 ] satisfies { label: ResearchTopic; icon: typeof Files }[];
 
-export function ResearchList({ papers }: { papers: Publication[] }) {
+export function ResearchList({ papers, listeningTotals }: {
+  papers: Publication[];
+  listeningTotals: Record<string, number>;
+}) {
   useSyncExternalStore(subscribeToDurationChanges, getDurationRevision, () => 0);
   const [topic, setTopic] = useState<ResearchTopic>("All Papers");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(20);
   const [expanded, setExpanded] = useState<string | null>(null);
-  const { papers: saved, save } = useLibrary();
+  const [sort, setSort] = useState<"popularity" | "chronology">("popularity");
+  const [date, setDate] = useState("");
+  const [updatedTotals, setUpdatedTotals] = useState<Record<string, number>>({});
+  const totals = useMemo(() => {
+    const merged = { ...listeningTotals };
+    for (const [id, count] of Object.entries(updatedTotals)) merged[id] = Math.max(count, merged[id] ?? 0);
+    return merged;
+  }, [listeningTotals, updatedTotals]);
+  const dates = useMemo(() => [...new Set(papers.map(publicationDay).filter(Boolean))].sort().reverse(), [papers]);
 
-  const visible = useMemo(() => {
+  useEffect(() => {
+    const ids = new Set(papers.map(({ arxivId }) => normalizeListeningPaper(arxivId)));
+    const requests = new Map<string, AbortController>();
+    async function refresh(event: Event) {
+      const id = normalizeListeningPaper((event as CustomEvent<string>).detail);
+      if (!id || !ids.has(id)) return;
+      requests.get(id)?.abort();
+      const controller = new AbortController();
+      requests.set(id, controller);
+      try {
+        const response = await fetch(`/api/listening?paper=${encodeURIComponent(id)}`, {
+          credentials: "omit",
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+        const { count } = await response.json();
+        if (!controller.signal.aborted && Number.isSafeInteger(count) && count >= 0) {
+          setUpdatedTotals((current) => ({ ...current, [id]: Math.max(count, current[id] ?? 0) }));
+        }
+      } catch {
+        // A failed refresh leaves the last displayed total in place.
+      } finally {
+        if (requests.get(id) === controller) requests.delete(id);
+      }
+    }
+    window.addEventListener("paperaloud:listen-counted", refresh);
+    return () => {
+      window.removeEventListener("paperaloud:listen-counted", refresh);
+      requests.forEach((request) => request.abort());
+    };
+  }, [papers]);
+
+  const { ordered: visible, mostPlayed } = useMemo(() => {
     const normalized = query.trim().toLowerCase();
-    return papers.filter((paper) => {
+    const matching = papers.filter((paper) => {
       const matchesTopic = topic === "All Papers" || paper.topic === topic;
       const matchesSearch =
         !normalized ||
         paper.title.toLowerCase().includes(normalized) ||
         paper.authors.some((author) => author.toLowerCase().includes(normalized));
-      return matchesTopic && matchesSearch;
+      return matchesTopic && matchesSearch && (!date || publicationDay(paper) === date);
     });
-  }, [papers, topic, query]);
+    return orderPublications(matching, totals, sort);
+  }, [papers, topic, query, date, totals, sort]);
 
   return (
     <section>
@@ -86,26 +131,46 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
             </button>
           ))}
         </div>
+        <div className="mt-3 flex flex-wrap justify-end gap-x-4 gap-y-2">
+          <select className="paper-list-select" aria-label="Filter by publication date" value={date}
+            onChange={(event) => { setDate(event.target.value); setLimit(20); }}>
+            <option value="">All dates</option>
+            {dates.map((day) => <option value={day} key={day}>{formatListingDate(day)}</option>)}
+          </select>
+          <select className="paper-list-select" aria-label="Sort papers" value={sort}
+            onChange={(event) => setSort(event.target.value === "chronology" ? "chronology" : "popularity")}>
+            <option value="popularity">Popularity</option>
+            <option value="chronology">Chronology</option>
+          </select>
+        </div>
       </div>
 
       {visible.slice(0, limit).map((paper) => {
-        const isSaved = saved.some((item) => item.id === paper.id);
+        const count = listeningTotal(paper, totals);
+        const isMostPlayed = paper.id === mostPlayed;
         const isExpanded = expanded === paper.id;
         return (
-          <article className="paper-row" key={paper.id}>
-            <div className="grid grid-cols-[minmax(0,1fr)_38px] gap-4 md:grid-cols-[112px_minmax(0,1fr)_38px]">
+          <article className={`paper-row${isMostPlayed ? " paper-row-most-played" : ""}`} key={paper.id}>
+            <div className="grid gap-4 md:grid-cols-[112px_minmax(0,1fr)]">
               <time className="col-start-1 row-start-1 pt-1 text-xs leading-5 text-[var(--muted)] md:col-start-1 md:row-start-1" dateTime={paper.listingDate ?? paper.submitted}>
                 {paperDateLabel(paper.listingDate, paper.submitted)}
               </time>
-              <div className="col-span-2 col-start-1 row-start-2 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">
+              <div className="col-start-1 row-start-2 min-w-0 md:col-start-2 md:row-start-1">
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--accent)]">
                   {paper.topic}
                 </p>
-                <h3 className="max-w-3xl font-sans text-[21px] font-medium leading-[1.28] tracking-[-0.01em] md:text-[23px]">
-                  <Link href={`/publication/${encodeURIComponent(paper.id)}`} className="hover:underline">
-                    {paper.title}
-                  </Link>
-                </h3>
+                <div className="paper-title-row">
+                  <h3 className="max-w-3xl font-sans text-[21px] font-medium leading-[1.28] tracking-[-0.01em] md:text-[23px]">
+                    <Link href={`/publication/${encodeURIComponent(paper.id)}`} className="hover:underline">
+                      {paper.title}
+                    </Link>
+                  </h3>
+                  <span className="paper-listening-count" aria-live="polite">
+                    <Headphones size={16} strokeWidth={1.7} aria-hidden="true" />
+                    <span>{count.toLocaleString("en-US")}</span>
+                    <span className="sr-only"> listening points{isMostPlayed ? ", Most Played" : ""}</span>
+                  </span>
+                </div>
                 <AuthorList authors={paper.authors} />
                 {isExpanded && (
                   <p className="mt-4 max-w-3xl text-sm leading-7 text-[var(--ink)]">{paper.abstract}</p>
@@ -126,14 +191,6 @@ export function ResearchList({ papers }: { papers: Publication[] }) {
                   </a>
                 </div>
               </div>
-              <button
-                className="icon-button col-start-2 row-start-1 justify-self-end md:col-start-3 md:row-start-1"
-                onClick={() => save(paper)}
-                aria-label={isSaved ? "Remove from My Library" : "Save to My Library"}
-                title={isSaved ? "Remove from library" : "Save to library"}
-              >
-                <Bookmark size={18} fill={isSaved ? "currentColor" : "none"} strokeWidth={1.6} />
-              </button>
             </div>
           </article>
         );

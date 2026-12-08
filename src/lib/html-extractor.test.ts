@@ -55,7 +55,7 @@ describe("structured HTML conclusion boundaries", () => {
   it("excludes multiple appendices and sections nested inside them", () => {
     const document = extractArxivHtml(`
       <article>
-        <section class="ltx_section"><h2>5 Conclusion</h2>
+        <section class="ltx_section"><h2>5 Summary</h2>
           <div class="ltx_para">See Appendix A for the derivation.</div>
           <section class="ltx_subsection"><h3>5.1 Future work</h3><div class="ltx_para">More work is needed.</div></section>
         </section>
@@ -66,6 +66,7 @@ describe("structured HTML conclusion boundaries", () => {
       </article>`, paper);
     const result = extractConclusionNarration(document);
     expect(result.source).toBe("conclusion");
+    expect(result.narration.sections.map(({ title }) => title)).toEqual(["5 Summary", "5.1 Future work"]);
     expect(result.narration.sections.flatMap((section) => section.segments).map((segment) => segment.originalText))
       .toEqual(["See Appendix A for the derivation.", "More work is needed."]);
   });

@@ -88,6 +88,14 @@ try {
     return response.text();
   }
 
+  function updateTime(html) {
+    const timestamp = html.match(/Feed updated <time dateTime="([^"]+)">([^<]+)<\/time>/);
+    assert.ok(timestamp, "feed update time is present in server-rendered HTML");
+    assert.match(timestamp[1], /^\d{4}-\d{2}-\d{2}T.*Z$/);
+    assert.match(timestamp[2], /^\w+ \d{1,2}, \d{4}, at \d{1,2}:\d{2} [AP]M E[DS]T$/);
+    return timestamp[1];
+  }
+
   const countRss = async () => (await readFile(callsPath, "utf8")).split("\n").filter((host) => host === "rss.arxiv.org").length;
   async function rssCacheFile() {
     for (const name of await readdir(cache)) {
@@ -101,11 +109,13 @@ try {
   let origin = await start();
   const [home, discover, dates] = await Promise.all([get("/"), get("/discover"), get("/api/listing-dates")]);
   assert.match(home, /Recent cache fixture/);
+  const originalUpdate = updateTime(home);
+  assert.equal(updateTime(discover), originalUpdate);
   assert.match(discover, /Historical cache fixture/);
   assert.equal(JSON.parse(dates)[historical], "2026-11-27");
   assert.match(await get(`/publication/${historical}`), /Historical Author/);
   assert.equal(await countRss(), 1);
-  assert.match(await get("/"), /Recent cache fixture/);
+  assert.equal(updateTime(await get("/")), originalUpdate);
   assert.equal(await countRss(), 1);
 
   // Restart to clear memory and age the on-disk entry past one hour.
@@ -115,7 +125,7 @@ try {
   await utimes(file, expired, expired);
   await writeFile(statePath, JSON.stringify({ status: 429, body: "rate limited" }));
   origin = await start();
-  assert.match(await get("/"), /Recent cache fixture/);
+  assert.equal(updateTime(await get("/")), originalUpdate);
   for (let i = 0; i < 100 && await countRss() < 2; i++) await sleep(50);
   assert.equal(await countRss(), 2);
   await stop();
@@ -131,6 +141,7 @@ try {
     await sleep(50);
   }
   assert.match(fresh, /Revalidated cache fixture/);
+  assert.ok(updateTime(fresh) > originalUpdate);
   assert.equal(await countRss(), 3);
   console.log("Production feed passed: cold concurrency, shared cache, historical routes, expiration, stale-on-error, and recovery.");
 } finally {

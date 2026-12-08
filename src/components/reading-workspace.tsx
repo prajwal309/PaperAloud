@@ -88,7 +88,7 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
         const seconds = estimates[mode];
         if (seconds) cacheDuration(document.id, mode, { seconds, estimated: true });
       }
-      if (!estimates.conclusion && document.conclusionSections !== undefined) {
+      if (!estimates.conclusion) {
         setDurationError({
           documentId: document.id,
           message: "Conclusion unavailable",

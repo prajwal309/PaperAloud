@@ -58,6 +58,11 @@ const readHistory = cachedArxiv("history", "application/atom+xml", (xml) => {
   return { papers, updatedAt: new Date().toISOString() };
 });
 const lookupPaper = cachedArxiv("paper", "application/atom+xml", parseArxivAtom);
+const readMissingAnnouncements = cachedArxiv("missing-announcements", "application/atom+xml", (xml) => {
+  const papers = parseArxivAtom(xml);
+  if (!papers.length) throw new Error("No additional arXiv announcements");
+  return { papers, updatedAt: new Date().toISOString() };
+});
 
 function withTopic(paper: Omit<Publication, "topic">): Publication {
   return { ...paper, topic: classifyTopic(paper.title, paper.abstract) };
@@ -86,10 +91,12 @@ const readFeed = cache(async () => {
 
   // Replacements and cross-lists can have old submission dates outside the category query.
   const missing = Object.keys(dates).filter((id) => !byId.has(id)).slice(0, 250).sort();
+  let additionalUpdatedAt: string | undefined;
   if (missing.length) {
     const params = new URLSearchParams({ id_list: missing.join(","), max_results: String(missing.length) });
-    const batch = await lookupPaper(`${ATOM_URL}?${params}`).catch(() => []);
-    for (const paper of batch) byId.set(paper.arxivId, paper);
+    const batch = await readMissingAnnouncements(`${ATOM_URL}?${params}`).catch(() => undefined);
+    for (const paper of batch?.papers ?? []) byId.set(paper.arxivId, paper);
+    additionalUpdatedAt = batch?.updatedAt;
   }
 
   // Preserve announcement order within a date. Older Atom-only entries retain submission order.
@@ -100,7 +107,7 @@ const readFeed = cache(async () => {
   }).sort((a, b) => (b.listingDate ?? b.submitted ?? "").slice(0, 10)
     .localeCompare((a.listingDate ?? a.submitted ?? "").slice(0, 10)));
 
-  return { papers, dates, updatedAt: recent?.updatedAt ?? history?.updatedAt ?? (papers.length ? new Date().toISOString() : undefined) };
+  return { papers, dates, updatedAt: recent?.updatedAt ?? history?.updatedAt ?? additionalUpdatedAt };
 });
 
 export async function fetchListingDates(): Promise<ListingDates> {

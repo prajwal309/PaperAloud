@@ -4,10 +4,10 @@ import { extractPdfDocument, PDF_EXTRACTION_VERSION } from "./pdf-extractor";
 import type { ScientificDocument } from "./document-schema";
 import type { Publication } from "./research";
 
-export async function loadPublication(publication: Publication, signal: AbortSignal, requireConclusion = false): Promise<ScientificDocument> {
+export async function loadPublication(publication: Publication, signal: AbortSignal): Promise<ScientificDocument> {
   const cached = await getCachedDocument(publication.id);
   if (signal.aborted) throw new DOMException("Cancelled", "AbortError");
-  if (cached && (!requireConclusion || cached.conclusionSections !== undefined) &&
+  if (cached &&
       (cached.adapter !== "arxiv-html" || cached.mathMarkupVersion === 2) &&
       (cached.adapter !== "pdfjs" || cached.pdfExtractionVersion === PDF_EXTRACTION_VERSION)) return cached;
 

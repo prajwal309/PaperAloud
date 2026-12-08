@@ -51,9 +51,8 @@ describe("abstract narration", () => {
     document.sections = [
       { id: "abstract", title: "Abstract", level: 1, paragraphs: [{ id: "a", text: "An extracted, different abstract." }], subsections: [] },
       { id: "body", title: "Introduction", level: 1, paragraphs: [{ id: "b", text: "Full paper body." }], subsections: [] },
-      { id: "conclusion", title: "Conclusion", level: 1, paragraphs: [{ id: "c", text: "Authors' conclusion." }], subsections: [] },
+      { id: "conclusion", title: "Looking beyond the data", level: 1, paragraphs: [{ id: "c", text: "Authors' closing observations." }], subsections: [] },
     ];
-    document.conclusionSections = document.sections;
     const selected = abstractDocument(document)!;
     const preparedAbstract = prepareNarration(selected, options);
     const full = prepareNarration(document, options);
@@ -61,7 +60,8 @@ describe("abstract narration", () => {
     expect(preparedAbstract.sections.flatMap((section) => section.segments).map((segment) => segment.originalText)).toEqual([paper.abstract]);
     expect(speechSegments(preparedAbstract)[0].text).toContain("5 kilometers");
     expect(speechSegments(full).map((segment) => segment.text).join(" ")).toContain("Full paper body.");
-    expect(speechSegments(conclusion.narration)[0].text).toContain("Authors' conclusion.");
+    expect(speechSegments(conclusion.narration)[0].text).toContain("Authors' closing observations.");
+    expect(speechSegments(conclusion.narration)[0].text).toContain("Looking beyond the data");
     expect(estimateAbstractDuration(selected)).toBeGreaterThan(0);
     expect(document.metadata.version).toBe("v2");
   });

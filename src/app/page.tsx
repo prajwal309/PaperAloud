@@ -1,6 +1,8 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { ResearchList } from "@/components/research-list";
+import { readListeningTotals } from "@/lib/listening/totals";
+import { formatFeedUpdateTime } from "@/lib/feed-update-time";
 import { fetchPublications } from "@/lib/research";
 
 export default function Home() {
@@ -36,15 +38,16 @@ async function ResearchFeed() {
     );
   }
   const { papers, updatedAt } = feed;
+  const listeningTotals = await readListeningTotals(papers.map(({ arxivId }) => arxivId));
   return (
     <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-7 lg:px-8">
-        <div className="mb-5 flex items-end justify-between">
+        <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between sm:gap-4">
           <h1 className="text-xl font-medium tracking-[-0.02em]">Latest in Exoplanet Research</h1>
-          <p className="hidden text-xs text-[var(--muted)] sm:block">
-            Feed updated {new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York", timeZoneName: "short" }).format(new Date(updatedAt))}
+          <p className="text-xs text-[var(--muted)] sm:text-right">
+            Feed updated <time dateTime={updatedAt}>{formatFeedUpdateTime(updatedAt)}</time>
           </p>
         </div>
-        <ResearchList papers={papers} />
+        <ResearchList papers={papers} listeningTotals={listeningTotals} />
     </main>
   );
 }

@@ -1,6 +1,8 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { ResearchList } from "@/components/research-list";
+import { readListeningTotals } from "@/lib/listening/totals";
+import { formatFeedUpdateTime } from "@/lib/feed-update-time";
 import { fetchPublications } from "@/lib/research";
 
 export const metadata = { title: "Discover" };
@@ -35,14 +37,15 @@ async function ResearchFeed() {
     );
   }
   const { papers, updatedAt } = feed;
+  const listeningTotals = await readListeningTotals(papers.map(({ arxivId }) => arxivId));
   return (
     <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-10 lg:px-8">
         <p className="eyebrow">Research discovery</p>
         <h1 className="mt-3 font-sans text-3xl">Latest in Exoplanet Research</h1>
         <p className="mt-3 mb-8 text-xs text-[var(--muted)]">
-          Updated {new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" }).format(new Date(updatedAt))} ET
+          Feed updated <time dateTime={updatedAt}>{formatFeedUpdateTime(updatedAt)}</time>
         </p>
-        <ResearchList papers={papers} />
+        <ResearchList papers={papers} listeningTotals={listeningTotals} />
     </main>
   );
 }

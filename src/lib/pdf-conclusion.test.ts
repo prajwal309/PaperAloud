@@ -28,7 +28,7 @@ beforeEach(() => { state.pages = []; });
 describe("PDF conclusion boundaries", () => {
   it("reads columns in order without merging a conclusion with two appendices", async () => {
     state.pages = [[
-      item("6 Conclusion", 40, 700), item("Appendix A: Details", 330, 700),
+      item("1 Conclusion", 40, 700), item("Appendix A: Details", 330, 700),
       item("We mention Appendix A in this conclusion.", 40, 680, 200), item("Appendix material.", 330, 680),
       item("Appendix B: Other material", 330, 660), item("More appendix material.", 330, 640),
     ]];
@@ -40,7 +40,7 @@ describe("PDF conclusion boundaries", () => {
 
   it("continues across a page break and stops at availability statements", async () => {
     state.pages = [
-      [item("6 Conclusions", 40, 700), item("First page conclusion.", 40, 680, 300)],
+      [item("1 Conclusions", 40, 700), item("First page conclusion.", 40, 680, 300)],
       [item("Second page conclusion.", 40, 700, 300), item("Data Availability", 40, 680), item("Excluded data.", 40, 660)],
     ];
     const result = await narration();
@@ -48,9 +48,22 @@ describe("PDF conclusion boundaries", () => {
       .toEqual(["First page conclusion.", "Second page conclusion."]);
   });
 
-  it("reports unavailable when there is no reliable closing section", async () => {
-    state.pages = [[item("6 Conclusion", 40, 700), item("Text of uncertain extent.", 40, 680)]];
-    expect((await narration()).source).toBe("unavailable");
+  it("uses an unconventional final section at the end of a PDF without back matter", async () => {
+    state.pages = [[item("1 Signals Beyond the Horizon", 40, 700), item("The source emits detectable signals.", 40, 680)]];
+    const result = await narration();
+    expect(result.narration.sections.map(({ title }) => title)).toEqual(["1 Signals Beyond the Horizon"]);
+  });
+
+  it("ignores reference entries promoted to headings by PDF extraction", async () => {
+    state.pages = [[
+      item("1 Discussion", 40, 700), item("The paper mentions the Appendix Figures.", 40, 680),
+      item("1.1 Limitations", 40, 660), item("Some measurements were inconclusive.", 40, 640),
+      item("1.2 Outlook", 40, 620), item("We will improve the sample.", 40, 600),
+      item("References", 40, 580), item("A. An example paper", 40, 560),
+      item("Reference text.", 40, 540),
+    ]];
+    const result = await narration();
+    expect(result.narration.sections.map(({ title }) => title)).toEqual(["1 Discussion", "1.1 Limitations", "1.2 Outlook"]);
   });
 });
 

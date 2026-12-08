@@ -12,7 +12,7 @@ export default function AboutPage() {
         </p>
         <p>
           The platform is designed around a quiet, academic reading experience: clear metadata, direct source links,
-          local bookmarks, and a foundation that can expand across scientific disciplines.
+          and a foundation that can expand across scientific disciplines.
         </p>
       </div>
     </main>

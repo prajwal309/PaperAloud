@@ -92,11 +92,6 @@ function documentFixture(): ScientificDocument {
   };
 }
 
-function prepare(document: ScientificDocument) {
-  document.conclusionSections = document.sections;
-  return prepareNarration(document, options);
-}
-
 describe("conclusion narration extraction", () => {
   it.each([
     "Conclusion",
@@ -108,6 +103,8 @@ describe("conclusion narration extraction", () => {
     "Concluding Remarks",
     "IV. Concluding Remarks",
     "VII Conclusion",
+    "5 Summary",
+    "What the instrument can tell us",
   ])("recognizes the heading %s", (title) => {
     const document = documentFixture();
     document.sections = [{
@@ -117,7 +114,6 @@ describe("conclusion narration extraction", () => {
       paragraphs: [{ id: "conclusion-text", text: "We conclude that the result is robust." }],
       subsections: [],
     }];
-    prepare(document);
     const result = extractConclusionNarration(document);
     expect(result.source).toBe("conclusion");
     expect(result.narration.sections[0]?.segments[0]?.originalText).toBe("We conclude that the result is robust.");
@@ -125,7 +121,6 @@ describe("conclusion narration extraction", () => {
 
   it("preserves conclusion wording and excludes appendices, supplements, acknowledgments, and references", () => {
     const document = documentFixture();
-    prepare(document);
     const result = extractConclusionNarration(document);
     const spoken = result.narration.sections.flatMap((section) => section.segments).map((segment) => segment.originalText).join(" ");
     expect(result.source).toBe("conclusion");
@@ -136,7 +131,6 @@ describe("conclusion narration extraction", () => {
   it("reports unavailable instead of using the abstract when no conclusion is available", () => {
     const document = documentFixture();
     document.sections = [{ id: "methods", title: "Methods", level: 1, paragraphs: [], subsections: [] }];
-    prepare(document);
     const result = extractConclusionNarration(document);
     expect(result.source).toBe("unavailable");
     expect(result.narration.sections).toHaveLength(0);
@@ -166,7 +160,6 @@ describe("conclusion narration extraction", () => {
         paragraphs: [{ id: "excluded-text", text: "Appendix conclusion." }], subsections: [],
       },
     ];
-    prepare(document);
     const result = extractConclusionNarration(document);
     expect(result.narration.sections.map((section) => section.id)).toEqual(["conclusion", "future", "flat"]);
   });
@@ -175,20 +168,22 @@ describe("conclusion narration extraction", () => {
     "Appendix", "Appendices", "Appendix A", "Appendix B: Details",
     "Acknowledgments", "Acknowledgements", "References", "Bibliography",
     "Supplementary Material", "Data Availability", "Code Availability",
-    "Author Contributions", "Funding", "Conflict of Interest",
-  ])("stops at the section heading %s even when it is nested", (heading) => {
+    "Author Contributions", "Funding", "Funding Statements", "Conflict of Interest",
+  ])("excludes %s and its children without dropping sibling subsections", (heading) => {
     const document = documentFixture();
     document.sections = [
       { id: "conclusion", title: "6 Conclusion", level: 1, paragraphs: [
         { id: "main", text: "The derivation is discussed in Appendix A." },
       ], subsections: [] },
-      { id: "stop", title: heading, level: 2, paragraphs: [{ id: "extra", text: "Must not be narrated." }], subsections: [] },
-      { id: "later", title: "6.2 Later material", level: 2, paragraphs: [{ id: "later-p", text: "Also excluded." }], subsections: [] },
+      { id: "stop", title: heading, level: 2, paragraphs: [{ id: "extra", text: "Must not be narrated." }], subsections: [
+        { id: "child", title: "Details", level: 3, paragraphs: [{ id: "child-p", text: "Also excluded." }], subsections: [] },
+      ] },
+      { id: "later", title: "6.2 Later material", level: 2, paragraphs: [{ id: "later-p", text: "A substantive sibling." }], subsections: [] },
+      { id: "end", title: heading, level: 1, paragraphs: [{ id: "end-p", text: "Top-level back matter." }], subsections: [] },
     ];
-    prepare(document);
     const result = extractConclusionNarration(document);
     expect(result.narration.sections.flatMap((section) => section.segments).map((segment) => segment.originalText))
-      .toEqual(["The derivation is discussed in Appendix A."]);
+      .toEqual(["The derivation is discussed in Appendix A.", "A substantive sibling."]);
   });
 
   it("does not use a conclusion inside an appendix", () => {
@@ -199,23 +194,48 @@ describe("conclusion narration extraction", () => {
       ] },
       { id: "appendix-b", title: "Appendix B", level: 1, paragraphs: [{ id: "b", text: "Other appendix." }], subsections: [] },
     ];
-    prepare(document);
     expect(extractConclusionNarration(document).source).toBe("unavailable");
   });
 
-  it("does not trust legacy cached documents without reliable boundaries", () => {
+  it("uses the main hierarchy for legacy PDF caches, including a final section with only subsections", () => {
     const document = documentFixture();
-    expect(extractConclusionNarration(document).source).toBe("unavailable");
-  });
-
-  it("does not mistake a differently named summary for a conclusion", () => {
-    const document = documentFixture();
-    document.sections = [{
-      id: "summary", title: "Summary of observations", level: 1,
-      paragraphs: [{ id: "summary-text", text: "A summary of observations." }], subsections: [],
+    document.adapter = "pdfjs";
+    document.conclusionSections = [];
+    document.sections[1].title = "5 Discussion";
+    document.sections[1].paragraphs = [];
+    document.sections[1].subsections = [{
+      id: "limitations", title: "5.1 Limitations", level: 2,
+      paragraphs: [{ id: "limit", text: "The sample limits the measurement." }], subsections: [],
+    }, {
+      id: "outlook", title: "5.2 Outlook", level: 2,
+      paragraphs: [{ id: "out", text: "A larger sample would improve precision." }], subsections: [],
     }];
-    prepare(document);
-    expect(extractConclusionNarration(document).source).toBe("unavailable");
+    expect(extractConclusionNarration(document).narration.sections.map(({ title }) => title))
+      .toEqual(["5 Discussion", "5.1 Limitations", "5.2 Outlook"]);
+  });
+
+  it("uses the final substantive section even when an earlier section is titled Conclusion", () => {
+    const document = documentFixture();
+    document.sections.splice(2, 0, {
+      id: "implications", title: "What the next instrument can see", level: 1,
+      paragraphs: [{ id: "implications-text", text: "The new instrument will resolve the signal." }], subsections: [],
+    }, {
+      id: "empty", title: "An empty heading", level: 1, paragraphs: [], subsections: [],
+    });
+    const result = extractConclusionNarration(document);
+    expect(result.narration.sections.map(({ title }) => title)).toEqual(["What the next instrument can see"]);
+    expect(result.narration.sections[0].segments[0].originalText).toBe("The new instrument will resolve the signal.");
+  });
+
+  it("keeps Abstract and Full Paper narration intact when selecting a closing section", () => {
+    const document = documentFixture();
+    const abstractText = document.metadata.abstract;
+    const fullBefore = prepareNarration(document, options);
+    extractConclusionNarration(document);
+    const fullAfter = prepareNarration(document, options);
+    expect(fullAfter).toEqual(fullBefore);
+    expect(fullAfter.sections.flatMap(({ segments }) => segments.map(({ originalText }) => originalText)))
+      .toEqual(expect.arrayContaining([abstractText, "The measurements establish a clear result.", "We conclude that the measured signal is robust."]));
   });
 
   it.each(["Conclusion", "3. Conclusion", "3.2. Concluding Remarks", "Discussion and Conclusions", "Acknowledgments", "References"])(
@@ -227,7 +247,6 @@ describe("conclusion narration extraction", () => {
     const document = documentFixture();
     document.sections = [];
     document.metadata.abstract = "";
-    prepare(document);
     const result = extractConclusionNarration(document);
     expect(result.source).toBe("unavailable");
     expect(result.narration.sections).toHaveLength(0);

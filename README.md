@@ -12,11 +12,11 @@ PaperAloud helps readers discover academic papers and listen to them. It extract
 - **Listen with one click:**
   - **Full Paper** narrates the complete accessible paper.
   - **Abstract** narrates the original arXiv abstract, or the identified abstract section of an uploaded PDF.
-  - **Conclusion** narrates the authors' conclusion section without generating or paraphrasing text. If no reliable conclusion can be identified, it reports “Conclusion unavailable.”
+  - **Conclusion** narrates the last substantive top-level section and its subsections using the authors’ original wording. It skips back matter. When no substantive section can be identified, it reports “Conclusion unavailable.”
 - **Listen and navigate:** Select a male or female voice, adjust playback speed and volume, pause/resume, seek, and navigate by section. Speech is generated incrementally and played through an AudioWorklet.
 - **Paper introduction:** Full Paper starts with the first author and, when identifiable, the institution from that author's first affiliation. Multiple-author papers also mention colleagues. Abstract and Conclusion start directly with their content.
 - **Chapters:** Navigation groups subsections under their top-level section. Subsection headings and content remain in the narration, and chapter estimates include their full content.
-- **Keep a local library:** Documents and generated audio are stored in browser storage. The library route remains available even though it is not in the primary navigation.
+- **Reuse local files:** Documents and generated audio are cached in browser storage.
 - **Measure speech performance:** Use `/benchmark` to run device-specific TTS tests and export results.
 
 ## Speech and conclusion narration
@@ -85,7 +85,6 @@ Some scanned PDFs may not contain extractable text. PDF extraction may also lose
 - `/discover` — paper discovery
 - `/reading/[id]` — paper reading and narration workspace
 - `/reading/upload/[id]` — uploaded PDF workspace
-- `/library` — locally saved papers
 - `/benchmark` — TTS performance benchmark
 - `/developer` — developer information
 - `/support` — voluntary project support
@@ -103,7 +102,7 @@ Set these environment variables on Vercel to enable counting:
 - `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` for the existing Upstash Redis database formerly used by the research feed. Use a single, writable Redis primary that supports Lua `EVAL`, with persistence enabled and eviction disabled. Keep that database when deploying or rolling back the app. No schema migration or cleanup job is needed.
 - `PAPERALOUD_LISTENING_SECRET`, a stable, private random value of at least 32 characters. Generate one with `openssl rand -hex 32`. Rotating it clears the effective deduplication history and invalidates outstanding tokens. Permanent totals survive a secret rotation.
 
-The browser meters rendered audio separately from playback controls. Counting uses no cookies, LocalStorage, registration, or fingerprinting. Existing bookmark and player preferences are stored separately. Vercel supplies the request IP, which the application canonicalizes and HMACs in memory. Keep Vercel as the direct ingress. A reverse proxy can cause everyone behind it to share one address. For local development only, setting `PAPERALOUD_LISTENING_LOCAL=1` uses a fixed loopback identity and still requires Redis and the secret.
+The browser meters rendered audio separately from playback controls. Counting uses no cookies, LocalStorage, registration, or fingerprinting. Existing player preferences are stored separately. Vercel supplies the request IP, which the application canonicalizes and HMACs in memory. Keep Vercel as the direct ingress. A reverse proxy can cause everyone behind it to share one address. For local development only, setting `PAPERALOUD_LISTENING_LOCAL=1` uses a fixed loopback identity and still requires Redis and the secret.
 
 Redis keeps vote deduplication records for 24 hours, recent vote history for one hour, rate counters for 10 or 60 seconds, and redeemed challenge markers for two minutes. Idle playback sessions expire after 20 seconds and signed tokens have a 15-minute lifetime. Aggregate count keys have no TTL and contain no visitor identifier. The database and hosting provider may apply their own backup and log retention. An unavailable store, rate limit, or skipped CAPTCHA affects credit only. Audio playback proceeds independently.
 
