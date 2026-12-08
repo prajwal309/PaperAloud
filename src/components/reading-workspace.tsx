@@ -1,5 +1,7 @@
 "use client";
 
+import { ListeningCount } from "@/components/listening-count";
+
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import katex from "katex";
 import Link from "next/link";
@@ -150,6 +152,7 @@ export function ReadingWorkspace({ publication, uploadId }: Props) {
         <p className="eyebrow">{publication.topic}</p>
         <h1 className="mt-3 max-w-[900px] font-sans text-[28px] font-medium leading-[1.2] md:text-[36px]">{publication.title}</h1>
         <p className="author-list mt-3">{publication.authors.join(", ")}</p>
+        {!uploadId && <ListeningCount paper={publication.arxivId} />}
       </div>
 
       {loading && (

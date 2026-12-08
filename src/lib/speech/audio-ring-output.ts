@@ -1,5 +1,6 @@
 export type AudioRingEvents = {
   onStarted: () => void;
+  onRendered?: (wallMs: number, mediaMs: number) => void;
   onProgress: (index: number, elapsed: number) => void;
   onSegmentEnded: (index: number) => void;
   onUnderrun: (durationMs: number) => void;
@@ -28,7 +29,7 @@ export class AudioRingOutput {
       numberOfOutputs: 1,
       outputChannelCount: [1],
     });
-    this.node.port.onmessage = (event: MessageEvent<{ type: string; id?: number; index?: number; elapsed?: number; cancelled?: boolean; session?: number; durationMs?: number }>) => {
+    this.node.port.onmessage = (event: MessageEvent<{ type: string; id?: number; index?: number; elapsed?: number; cancelled?: boolean; session?: number; durationMs?: number; wallMs?: number; mediaMs?: number }>) => {
       const message = event.data;
       if (message.type === "ack" && message.id !== undefined) {
         const request = this.pending.get(message.id);
@@ -38,7 +39,9 @@ export class AudioRingOutput {
         else request.resolve();
       } else if (message.session !== this.session) return;
       else if (message.type === "started") this.events.onStarted();
-      else if (message.type === "progress" && message.index !== undefined && message.elapsed !== undefined) {
+      else if (message.type === "rendered" && message.wallMs !== undefined && message.mediaMs !== undefined) {
+        this.events.onRendered?.(message.wallMs, message.mediaMs);
+      } else if (message.type === "progress" && message.index !== undefined && message.elapsed !== undefined) {
         this.events.onProgress(message.index, message.elapsed);
       } else if (message.type === "segment-ended" && message.index !== undefined) this.events.onSegmentEnded(message.index);
       else if (message.type === "underrun-end") this.events.onUnderrun(message.durationMs ?? 0);

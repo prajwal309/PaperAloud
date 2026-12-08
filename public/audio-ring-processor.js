@@ -18,6 +18,8 @@ class PaperAloudAudioRingProcessor extends AudioWorkletProcessor {
     this.progressCursor = 0;
     this.starvedAt = 0;
     this.session = 0;
+    this.renderedFrames = 0;
+    this.renderedSamples = 0;
     this.port.onmessage = ({ data }) => this.handle(data);
   }
 
@@ -37,6 +39,7 @@ class PaperAloudAudioRingProcessor extends AudioWorkletProcessor {
     } else if (message.type === "speed") {
       this.speed = Math.min(2, Math.max(0.5, message.speed));
     } else if (message.type === "pause") {
+      this.reportRendered();
       this.paused = true;
     } else if (message.type === "resume") {
       this.paused = false;
@@ -46,6 +49,8 @@ class PaperAloudAudioRingProcessor extends AudioWorkletProcessor {
       if (this.pendingWrite) this.port.postMessage({ type: "ack", id: this.pendingWrite.id, cancelled: true });
       this.pendingWrite = null;
       this.session = message.session;
+      this.renderedFrames = 0;
+      this.renderedSamples = 0;
       this.readCursor = 0;
       this.writeCursor = 0;
       this.markers = [];
@@ -94,6 +99,18 @@ class PaperAloudAudioRingProcessor extends AudioWorkletProcessor {
     return a + (b - a) * fraction;
   }
 
+  reportRendered() {
+    if (!this.renderedFrames) return;
+    this.port.postMessage({
+      type: "rendered",
+      wallMs: this.renderedFrames / sampleRate * 1000,
+      mediaMs: this.renderedSamples / 24,
+      session: this.session,
+    });
+    this.renderedFrames = 0;
+    this.renderedSamples = 0;
+  }
+
   process(_inputs, outputs) {
     const output = outputs[0]?.[0];
     if (!output) return true;
@@ -117,6 +134,10 @@ class PaperAloudAudioRingProcessor extends AudioWorkletProcessor {
       this.readCursor += step;
       rendered++;
     }
+
+    this.renderedFrames += rendered;
+    this.renderedSamples += rendered * step;
+    if (this.renderedFrames >= sampleRate / 5) this.reportRendered();
 
     if (rendered < output.length && !this.finished) {
       if (!this.starved) {
@@ -146,6 +167,7 @@ class PaperAloudAudioRingProcessor extends AudioWorkletProcessor {
       });
     }
     if (this.finished && !this.pendingWrite && this.writeCursor - this.readCursor < step && !this.ended) {
+      this.reportRendered();
       this.ended = true;
       this.port.postMessage({ type: "ended", session: this.session });
     }

@@ -1,3 +1,4 @@
+import { ListeningCount } from "@/components/listening-count";
 import type { Metadata } from "next";
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
@@ -26,6 +27,7 @@ export default async function PublicationPage({ params }: { params: Promise<{ id
       <div className="mt-6 flex items-center gap-5 border-y border-[var(--line)] py-4 text-xs text-[var(--muted)]">
         <time dateTime={paper.listingDate ?? paper.submitted}>{paperDateLabel(paper.listingDate, paper.submitted, "long")}</time>
         <span>arXiv:{paper.arxivId}</span>
+        <ListeningCount paper={paper.arxivId} />
         <a className="ml-auto inline-flex items-center gap-1 text-[var(--ink)]" href={paper.absUrl} target="_blank" rel="noreferrer">
           View on arXiv <ExternalLink size={13} />
         </a>

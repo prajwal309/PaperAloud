@@ -15,6 +15,10 @@ export default function PrivacyPage() {
           <p>PDF files remain local to the browser. PaperAloud does not upload, process, or retain documents on an external service in this foundation stage.</p>
         </section>
         <section>
+          <h2 className="mb-2 font-sans text-sm font-semibold uppercase tracking-[0.08em] text-[var(--ink)]">Listening points</h2>
+          <p>For public arXiv papers, PaperAloud uses a server-secret hash of the network IP address to limit repeat credit. The application does not store the raw IP address. Duplicate-check records expire after 24 hours, temporary playback records expire sooner, and aggregate points are kept. Listening verification uses no cookies, accounts, persistent browser identifiers, or fingerprinting. A shared network can share one credit allowance. You can listen even if verification is skipped or credit is rejected.</p>
+        </section>
+        <section>
           <h2 className="mb-2 font-sans text-sm font-semibold uppercase tracking-[0.08em] text-[var(--ink)]">Research metadata</h2>
           <p>Publication metadata is retrieved from arXiv and cached for approximately five minutes. PaperAloud does not add advertising trackers or analytics.</p>
         </section>

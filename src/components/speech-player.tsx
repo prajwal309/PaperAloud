@@ -22,6 +22,7 @@ import { speechPerformance } from "@/lib/speech/performance";
 import { cacheDuration } from "@/lib/narration/duration-cache";
 import { estimateAvailableDurations } from "@/lib/narration/duration";
 import { AudioPlayer } from "./audio-player";
+import { createListeningMeter, type ListeningChallenge } from "@/lib/listening/client";
 import type { PlayerView } from "./audio-player";
 
 type PlaybackCheckpoint = { index: number; offset: number; finished: boolean };
@@ -36,6 +37,9 @@ type Session = {
   offset: number;
   complete: boolean;
   waiters: Set<() => void>;
+  meter: ReturnType<typeof createListeningMeter>;
+  shortEligible: boolean;
+  playbackStarted: boolean;
 };
 
 type PlayerActions = {
@@ -113,6 +117,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
   const durationRef = useRef(new Map<number, number>());
   const underrunsRef = useRef(0);
 
+  const [listeningChallenge, setListeningChallenge] = useState<ListeningChallenge | null>(null);
   const [documentId, setDocumentId] = useState("");
   const [title, setTitle] = useState("");
   const [authors, setAuthors] = useState<string[]>([]);
@@ -178,10 +183,20 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
         onStarted: () => {
           const current = sessionRef.current;
           if (!current) return;
+          void current.meter?.start();
           playingRef.current = true;
           setPlaying(true);
           setStatus(current.mode === "conclusion" ? "Playing conclusion." : "Playing.");
           speechPerformance({ stage: "playback-started", session: current.id, durationMs: performance.now() - startedAtRef.current });
+        },
+        onRendered: (wallMs, mediaMs) => {
+          const current = sessionRef.current;
+          if (!current?.meter) return;
+          const durations = durationRef.current;
+          const actual = current.shortEligible && current.complete && durations.size === current.segments.length
+            ? [...durations.values()].reduce((sum, seconds) => sum + seconds, 0)
+            : 0;
+          current.meter.rendered(wallMs, mediaMs, actual);
         },
         onProgress: (index, elapsed) => {
           const current = sessionRef.current;
@@ -215,6 +230,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
         onEnded: () => {
           const current = sessionRef.current;
           if (current?.complete) {
+            current.meter?.finish();
             progressByModeRef.current.set(current.progressKey, {
               index: current.segments.length - 1,
               offset: 0,
@@ -278,6 +294,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
         const pending = initRef.current;
         if (pending) void pending.finally(() => engine?.dispose()).catch(() => undefined);
         else engine?.dispose();
+        sessionRef.current?.meter?.cancel();
         outputRef.current?.dispose();
         void contextRef.current?.close();
       }, 0);
@@ -312,6 +329,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     warmupAbortRef.current?.abort();
     const current = sessionRef.current;
     if (current) {
+      current.meter?.cancel();
       const previous = progressByModeRef.current.get(current.progressKey);
       progressByModeRef.current.set(current.progressKey, {
         index: previous && (previous.finished || previous.index > current.index) ? previous.index : current.index,
@@ -333,6 +351,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
     sessionRef.current = null;
     activeRequestRef.current = null;
     underrunsRef.current = 0;
+    setListeningChallenge(null);
     setDocumentId("");
     setTitle("");
     setAuthors([]);
@@ -516,6 +535,8 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
   const startPlayback = useCallback((index: number, offset: number) => {
     const session = sessionRef.current;
     if (!session) return;
+    if (session.playbackStarted || index !== 0 || offset !== 0) session.shortEligible = false;
+    session.playbackStarted = true;
     generationRef.current++;
     abortRef.current?.abort();
     engineRef.current?.cancel();
@@ -611,6 +632,10 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
           offset: resumeOffset,
           complete: false,
           waiters: new Set(),
+          meter: document.adapter === "manual-pdf" ? null
+            : createListeningMeter(document.id, narrationMode, setListeningChallenge),
+          shortEligible: resumeIndex === 0 && resumeOffset === 0,
+          playbackStarted: false,
         };
         sessionRef.current = session;
         setAuthors(document.metadata.authors);
@@ -686,6 +711,8 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
         if (current) {
           current.complete = true;
           notifySession(current);
+          session?.meter?.cancel();
+          setListeningChallenge(null);
           sessionRef.current = null;
         }
         preparationAbortRef.current = null;
@@ -880,6 +907,26 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
   return (
     <PlayerContext.Provider value={{ listenPaper, listenDocument, player }}>
       {children}
+      {listeningChallenge && (
+        <form key={listeningChallenge.token} className="mx-auto flex max-w-[860px] flex-wrap items-center gap-3 px-5 py-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const answer = new FormData(event.currentTarget).get("listening-answer");
+            if (typeof answer === "string") sessionRef.current?.meter?.answer(answer);
+          }}>
+          <label htmlFor="listening-answer">Enter the six digits to verify future listening credit</label>
+          {/* This image is generated in memory and is never sent to an image optimizer. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={listeningChallenge.image} width={150} height={44} alt="Six-digit listening verification challenge" />
+          <input className="rounded border border-[var(--line)] px-2 py-1" id="listening-answer" name="listening-answer"
+            required inputMode="numeric" pattern="[0-9]{6}" autoComplete="off" maxLength={6} size={7} />
+          <button className="primary-button" type="submit">Verify</button>
+          <button type="button" onClick={() => {
+            sessionRef.current?.meter?.cancel();
+            setListeningChallenge(null);
+          }}>Skip</button>
+        </form>
+      )}
       {title && <AudioPlayer player={player} />}
     </PlayerContext.Provider>
   );
