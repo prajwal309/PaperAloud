@@ -1,18 +1,15 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
+import { Pool } from "pg";
+import { disposablePostgres } from "../../../../tests/postgres-test.mjs";
+import { importLegacyListening } from "../../../../db/import-listening.mjs";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "./route";
 import { listeningIdentity, listeningMac } from "../../../lib/listening/identity";
 import { normalizeListeningPaper } from "../../../lib/listening/policy";
-import { listeningTotalKey } from "../../../lib/listening/store";
+import { listeningDatabase } from "../../../lib/listening/store";
 
 const secret = "test-only-listening-secret-with-32-bytes";
 const ip = "192.0.2.1";
 const paper = "2601.00001";
-const run = promisify(execFile);
 type ApiResult = { status: string; token: string; image?: string; count?: number };
 
 function request(body: object, address = ip) {
@@ -34,8 +31,7 @@ async function post(body: object, address = ip): Promise<ApiResult> {
 beforeEach(() => {
   vi.stubEnv("VERCEL", "1");
   vi.stubEnv("PAPERALOUD_LISTENING_SECRET", secret);
-  vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://redis.test");
-  vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "test-only");
+  vi.stubEnv("DATABASE_URL_POOLED", undefined);
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -62,14 +58,12 @@ it("accepts only platform IP metadata and canonicalizes mapped IPv6", () => {
 });
 
 it("rejects fabricated or expired tokens before contacting Redis", async () => {
-  const fetch = vi.fn();
-  vi.stubGlobal("fetch", fetch);
+  vi.stubEnv("DATABASE_URL_POOLED", "postgresql://unused");
   const id = "a".repeat(32);
   const fake = `${id}.${Date.now() + 10_000}.${"A".repeat(43)}`;
   const expired = `${id}.${Date.now() - 1}.${"A".repeat(43)}`;
   expect((await post({ action: "heartbeat", token: fake })).status).toBe("invalid");
   expect((await post({ action: "heartbeat", token: expired })).status).toBe("expired");
-  expect(fetch).not.toHaveBeenCalled();
 });
 
 it("reports missing configuration without logging network addresses or secrets", async () => {
@@ -81,61 +75,53 @@ it("reports missing configuration without logging network addresses or secrets",
   });
 });
 
-it("reports an unavailable store without exposing details", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("private network details")));
+it("reports missing database configuration as unavailable", async () => {
   expect(await post({ action: "start" })).toEqual({ status: "unavailable" });
+  expect((await GET(new Request(`https://paperaloud.test/api/listening?paper=${paper}`))).status).toBe(503);
 });
 
-const redisBin = process.env.PAPERALOUD_TEST_REDIS_BIN;
+const postgresBin = process.env.PAPERALOUD_TEST_POSTGRES_BIN;
 
-describe.skipIf(!redisBin)("listening transactions on a disposable Redis instance", () => {
-  let directory: string;
-  let socket: string;
-  let server: ChildProcess;
+describe.skipIf(!postgresBin)("listening transactions on disposable PostgreSQL", () => {
+  let database: Awaited<ReturnType<typeof disposablePostgres>>;
+  let admin: Pool;
+  let runtime: Pool;
   const visitor = listeningMac(secret, "visitor", ip);
-  const scope = `paperaloud:listening:v1:visitor:${visitor}:`;
-
-  async function redis(...args: (string | number)[]) {
-    const { stdout } = await run(join(redisBin!, "redis-cli"), ["-s", socket, "--json", ...args.map(String)]);
-    return JSON.parse(stdout);
-  }
 
   beforeAll(async () => {
-    directory = await mkdtemp(join(tmpdir(), "paperaloud-listens-"));
-    socket = join(directory, "db.sock");
-    server = spawn(join(redisBin!, "redis-server"), ["--port", "0", "--unixsocket", socket, "--save", "", "--appendonly", "no"], { stdio: "ignore" });
-    await vi.waitFor(async () => expect(await redis("PING")).toBe("PONG"), { timeout: 5000 });
-  });
+    database = await disposablePostgres(postgresBin!);
+    admin = new Pool({ connectionString: database.url });
+    vi.stubEnv("DATABASE_URL_POOLED", database.url);
+    runtime = listeningDatabase();
+  }, 30_000);
 
   afterAll(async () => {
-    server?.kill();
-    if (directory) await rm(directory, { recursive: true, force: true });
+    await runtime?.end();
+    await admin?.end();
+    await database?.close();
   });
 
   beforeEach(async () => {
-    await redis("FLUSHDB");
-    vi.stubGlobal("fetch", async (_url: URL, init: RequestInit) => {
-      const args = JSON.parse(String(init.body)) as (string | number)[];
-      return Response.json({ result: await redis(...args) });
-    });
+    vi.stubEnv("DATABASE_URL_POOLED", database.url);
+    await admin.query(`TRUNCATE paperaloud_listening.scores, paperaloud_listening.credits,
+      paperaloud_listening.sessions, paperaloud_listening.rate_windows, paperaloud_listening.challenges`);
   });
 
-  async function backdate(token: string, age: number, sinceHeartbeat = age, address = ip) {
-    const [seconds, micros] = await redis("TIME");
-    const now = Number(seconds) * 1000 + Math.floor(Number(micros) / 1000);
-    const identity = listeningMac(secret, "visitor", address);
-    await redis("HSET", `paperaloud:listening:v1:visitor:${identity}:session:${token.split(".")[0]}`,
-      "issued", now - age, "last", now - sinceHeartbeat);
+  async function backdate(token: string, age: number, sinceHeartbeat = age) {
+    const now = Date.now();
+    await admin.query(`UPDATE paperaloud_listening.sessions
+      SET issued_ms = $2, last_ms = $3, expires_ms = $3::bigint + 60000 WHERE id = $1`,
+    [token.split(".")[0], now - age, now - sinceHeartbeat]);
   }
 
   const start = (body = {}, address = ip) => post({ action: "start", ...body }, address);
   const beat = (token: string, wall: number, body = {}, address = ip) =>
     post({ action: "heartbeat", token, sequence: 1, wall, media: wall, ...body }, address);
-  const total = () => redis("GET", listeningTotalKey(paper));
+  const total = async () => (await admin.query("SELECT points FROM paperaloud_listening.scores WHERE paper=$1", [paper])).rows[0]?.points ?? null;
   async function playAbstract(token: string, body = {}, address = ip) {
-    await backdate(token, 4400, 4400, address);
+    await backdate(token, 4400, 4400);
     expect((await beat(token, 4000, body, address)).status).toBe("pending");
-    await backdate(token, 10_100, 6100, address);
+    await backdate(token, 10_100, 6100);
   }
 
   it("counts concurrent tabs once across versions and refreshes", async () => {
@@ -153,8 +139,8 @@ describe.skipIf(!redisBin)("listening transactions on a disposable Redis instanc
     const credited = tabs[results.findIndex(({ status }) => status === "counted")];
     expect((await beat(credited.token, 10_000)).status).toBe("replay");
     expect(await total()).toBe("1");
-    expect(await redis("PTTL", `${scope}dedup:${paper}:abstract`)).toBeGreaterThan(86_390_000);
-    expect(await redis("PTTL", listeningTotalKey(paper))).toBe(-1);
+    const { rows: [credit] } = await admin.query("SELECT expires_ms - credited_ms AS window FROM paperaloud_listening.credits");
+    expect(credit.window).toBe("86400000");
     expect(await (await GET(new Request(`https://paperaloud.test/api/listening?paper=${paper}v2`))).json()).toEqual({ count: 1 });
   });
 
@@ -174,10 +160,10 @@ describe.skipIf(!redisBin)("listening transactions on a disposable Redis instanc
       expect(result.status).toBe(sequence < 20 ? "pending" : "counted");
     }
     expect(await total()).toBe("5");
-    const dedup = `${scope}dedup:${paper}:abstract`;
-    await redis("PEXPIRE", dedup, 1);
-    await vi.waitFor(async () => expect(await redis("EXISTS", dedup)).toBe(0));
-    expect((await start()).status).toBe("started");
+    await admin.query("UPDATE paperaloud_listening.credits SET expires_ms = 0 WHERE mode = 'abstract'");
+    const renewed = await start();
+    await playAbstract(renewed.token);
+    expect((await beat(renewed.token, 10_000, { sequence: 2 })).count).toBe(6);
   });
 
   it("binds tokens to an address and category, including when a VPN changes egress", async () => {
@@ -211,7 +197,7 @@ describe.skipIf(!redisBin)("listening transactions on a disposable Redis instanc
     const requestId = "cc1f138c-fa88-4ae1-bbcd-f6f0cfade81d";
     const original = await start({ requestId });
     expect(await start({ requestId })).toEqual(original);
-    expect(await redis("ZCARD", `${scope}active`)).toBe(1);
+    expect((await admin.query("SELECT count(*) FROM paperaloud_listening.sessions")).rows[0].count).toBe("1");
     await backdate(original.token, 4000);
     expect((await beat(original.token, 3000)).status).toBe("pending");
     expect((await beat(original.token, 3000)).status).toBe("pending");
@@ -256,12 +242,49 @@ describe.skipIf(!redisBin)("listening transactions on a disposable Redis instanc
     expect((await start({ challengeToken: challenge.token, answer })).status).toBe("started");
     expect((await start({ challengeToken: challenge.token, answer })).status).toBe("invalid");
 
-    await redis("DEL", `${scope}active`, `${scope}rate:start`);
-    const [seconds] = await redis("TIME");
-    for (let i = 0; i < 12; i++) await redis("ZADD", `${scope}votes`, Number(seconds) * 1000, i);
+    await admin.query("TRUNCATE paperaloud_listening.sessions, paperaloud_listening.rate_windows");
+    await admin.query(`INSERT INTO paperaloud_listening.credits
+      SELECT $1, i::text, 'abstract', $2::bigint, $2::bigint + 86400000 FROM generate_series(1, 12) AS i`,
+    [visitor, Date.now()]);
     expect((await start()).status).toBe("challenge");
     const automated = await Promise.all(Array.from({ length: 30 }, () => start()));
     expect(automated.some(({ status }) => status === "limited")).toBe(true);
     expect(await total()).toBeNull();
   });
+  it("rolls back credit and progress when the score write fails", async () => {
+    const current = await start();
+    await playAbstract(current.token);
+    await admin.query("INSERT INTO paperaloud_listening.scores (paper, points) VALUES ($1, 9007199254740991)", [paper]);
+    expect((await beat(current.token, 10_000, { sequence: 2 })).status).toBe("unavailable");
+    expect((await admin.query("SELECT count(*) FROM paperaloud_listening.credits")).rows[0].count).toBe("0");
+    await admin.query("DELETE FROM paperaloud_listening.scores");
+    expect((await beat(current.token, 10_000, { sequence: 2 })).count).toBe(1);
+  });
+
+  it("cancels a session and purges expired rows without touching scores", async () => {
+    const current = await start();
+    expect((await post({ action: "cancel", token: current.token })).status).toBe("closed");
+    expect((await beat(current.token, 3000)).status).toBe("expired");
+    const stale = await start();
+    await backdate(stale.token, 120_000, 120_000);
+    await admin.query("UPDATE paperaloud_listening.maintenance SET next_ms=0");
+    await admin.query("INSERT INTO paperaloud_listening.scores (paper, points) VALUES ($1, 4)", [paper]);
+    await admin.query("SELECT paperaloud_listening.cleanup()");
+    expect((await admin.query("SELECT count(*) FROM paperaloud_listening.sessions")).rows[0].count).toBe("0");
+    expect(await total()).toBe("4");
+  });
+
+  it("imports legacy totals without overwriting new credits and preserves legacy deduplication", async () => {
+    const totalKey = `paperaloud:listening:v1:total:${paper}`;
+    const creditKey = `paperaloud:listening:v1:visitor:${visitor}:dedup:${paper}:abstract`;
+    const redis = async ([command, , , pattern]: string[]) => command === "MGET" ? ["7"]
+      : ["0", [pattern.includes(":total:") ? totalKey : creditKey]];
+    const ttl = async () => [60000];
+    await importLegacyListening(admin, redis, ttl);
+    await admin.query("UPDATE paperaloud_listening.scores SET points=points+3");
+    await importLegacyListening(admin, redis, ttl);
+    expect(await total()).toBe("10");
+    expect((await start()).status).toBe("duplicate");
+  });
+
 });

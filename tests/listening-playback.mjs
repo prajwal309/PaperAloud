@@ -1,29 +1,30 @@
 import assert from "node:assert/strict";
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { promisify } from "node:util";
+import { Pool } from "pg";
+import { disposablePostgres } from "./postgres-test.mjs";
 import { MODEL_DTYPE, MODEL_ID, MODEL_REVISION, NORMALIZATION_VERSION, SPEECH_PIPELINE_VERSION, VOICES } from "../src/lib/speech/types.ts";
 
 const chrome = process.env.PAPERALOUD_TEST_CHROME;
-const redisBin = process.env.PAPERALOUD_TEST_REDIS_BIN;
-if (!chrome || !redisBin) throw new Error("Set PAPERALOUD_TEST_CHROME and PAPERALOUD_TEST_REDIS_BIN");
-const exec = promisify(execFile);
+const postgresBin = process.env.PAPERALOUD_TEST_POSTGRES_BIN;
+if (!chrome || !postgresBin) throw new Error("Set PAPERALOUD_TEST_CHROME and PAPERALOUD_TEST_POSTGRES_BIN");
 const root = resolve(import.meta.dirname, "..");
 const dir = await mkdtemp(join(tmpdir(), "paperaloud-play-"));
-const socket = join(dir, "redis.sock");
+const failFile = join(dir, "database-unavailable");
 const trace = join(dir, "trace.jsonl");
 const processes = [];
 const connections = [];
 const paper = "2612.99998";
 const other = "2611.99999";
 const abstract = "The observations support a clear signal.";
-const totalKey = (id) => `paperaloud:listening:v1:total:${id}`;
-const redis = async (...args) => (await exec(join(redisBin, "redis-cli"), ["-s", socket, "--raw", ...args])).stdout.trim();
+let database;
+let admin;
+const total = async () => (await admin.query("SELECT points FROM paperaloud_listening.scores WHERE paper=$1", [paper])).rows[0]?.points ?? "";
 const fixture = `<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><pubDate>Wed, 2 Dec 2026 00:00:00 -0500</pubDate>
   <item><title>Newest observations</title><guid>oai:arXiv.org:${paper}v1</guid><description>${abstract}</description><dc:creator>A. Author</dc:creator></item>
   <item><title>Earlier observations</title><guid>oai:arXiv.org:${other}v1</guid><description>Earlier abstract.</description><dc:creator>B. Author</dc:creator></item>
@@ -110,17 +111,17 @@ async function browserTab(port, url, setup = "") {
 }
 
 try {
-  launch(join(redisBin, "redis-server"), ["--port", "0", "--unixsocket", socket, "--save", "", "--appendonly", "no"], { stdio: "ignore" });
-  await waitFor("Redis", async () => await redis("PING") === "PONG");
-  await redis("SET", totalKey(other), "1");
+  database = await disposablePostgres(postgresBin);
+  admin = new Pool({ connectionString: database.url });
+  await admin.query("INSERT INTO paperaloud_listening.scores (paper, points) VALUES ($1, 1)", [other]);
   await writeFile(trace, "");
   const preload = join(dir, "fixture.cjs");
   await writeFile(preload, `
-    const { execFile } = require("node:child_process");
-    const { appendFileSync } = require("node:fs");
-    const exec = require("node:util").promisify(execFile);
+    const { appendFileSync, existsSync } = require("node:fs");
+    const { Pool } = require(${JSON.stringify(join(root, "node_modules/pg"))});
     const sleep = require("node:timers/promises").setTimeout;
     const original = globalThis.fetch;
+    const query = Pool.prototype.query;
     let droppedStart = false;
     let droppedCredit = false;
     globalThis.fetch = async (input, options) => {
@@ -128,23 +129,27 @@ try {
       if (url.host === "rss.arxiv.org") return new Response(${JSON.stringify(fixture)});
       if (url.host === "arxiv.org") return new Response('<dl id="articles"><h3>Wed, 2 Dec 2026</h3><dt><a href="/abs/${paper}">paper</a></dt></dl>');
       if (url.host === "export.arxiv.org") return new Response('<feed xmlns="http://www.w3.org/2005/Atom"></feed>');
-      if (url.host !== "redis.test") return original(input, options);
-      const args = JSON.parse(options.body);
-      const { stdout } = await exec(${JSON.stringify(join(redisBin, "redis-cli"))}, ["-s", ${JSON.stringify(socket)}, "--json", ...args]);
-      const result = JSON.parse(stdout);
-      if (args[0] === "EVAL") {
-        const action = args[10];
-        appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ action, status: result[0] }) + "\\n");
-        if (action === "start" && result[0] === "started") {
-          if (!droppedStart) { droppedStart = true; return new Response(null, { status: 503 }); }
+      return original(input, options);
+    };
+    Pool.prototype.query = async function(sql, args) {
+      if (typeof sql === "string" && sql.includes("paperaloud_listening") && existsSync(${JSON.stringify(failFile)})) {
+        throw Object.assign(new Error("simulated database outage"), { code: "08006" });
+      }
+      const result = await query.apply(this, arguments);
+      if (typeof sql === "string" && sql.includes("paperaloud_listening.transact")) {
+        const action = args[0];
+        const status = result.rows[0].outcome;
+        appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ action, status }) + "\\n");
+        if (action === "start" && status === "started") {
+          if (!droppedStart) { droppedStart = true; throw new Error("simulated connection loss after start"); }
           await sleep(1600);
         }
-        if (action === "heartbeat" && result[0] === "counted" && !droppedCredit) {
+        if (action === "heartbeat" && status === "counted" && !droppedCredit) {
           droppedCredit = true;
-          return new Response(null, { status: 503 });
+          throw new Error("simulated connection loss after credit");
         }
       }
-      return Response.json({ result });
+      return result;
     };
   `);
   await cp(join(root, ".next"), join(dir, ".next"), {
@@ -156,7 +161,7 @@ try {
   const server = launch(process.execPath, ["--require", preload, join(root, "node_modules/next/dist/bin/next"),
     "start", "--hostname", "127.0.0.1", "--port", "0"], {
     cwd: dir,
-    env: { ...process.env, VERCEL: "1", UPSTASH_REDIS_REST_URL: "https://redis.test", UPSTASH_REDIS_REST_TOKEN: "fixture",
+    env: { ...process.env, VERCEL: "1", DATABASE_URL_POOLED: database.url,
       PAPERALOUD_LISTENING_SECRET: "listening-playback-disposable-test-secret" },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -237,12 +242,12 @@ try {
   }
   const progress = `Number(document.querySelector('[aria-label="Seek through paper"]')?.value)`;
   await waitFor("audible playback advances the player", async () => await home(progress) >= 4);
-  assert.equal(await redis("GET", totalKey(paper)), "");
+  assert.equal(await total(), "");
   const beforePause = await home(progress);
   await home('document.querySelector("button.audio-play[aria-label=Pause]").click()');
   await waitFor("paused output is silent", () => home("window.testAudioPeak() < 0.001"));
   await sleep(1200);
-  assert.equal(await redis("GET", totalKey(paper)), "");
+  assert.equal(await total(), "");
   await home(`(() => {
     const speed = document.querySelector('[aria-label="Playback speed"]');
     speed.value = "1.25";
@@ -251,7 +256,7 @@ try {
   })()`);
   await waitFor("resumed output contains PCM", () => home("window.testAudioPeak() > 0.01"));
   assert((await home(progress)) >= beforePause - 0.2, "resuming the final chapter preserves its position");
-  await waitFor("one committed point", async () => await redis("GET", totalKey(paper)) === "1");
+  await waitFor("one committed point", async () => await total() === "1");
   for (const [name, tab] of [["Home", home], ["Discover", discover]]) {
     await waitFor(`updated ${name} count and rank`, async () => await tab(firstTitle) === "Newest observations");
   }
@@ -270,8 +275,20 @@ try {
   const operations = await readTrace();
   assert.equal(operations.filter(({ action, status }) => action === "start" && status === "started").length, 2);
   assert.equal(operations.filter(({ action, status }) => action === "heartbeat" && status === "counted").length, 2);
-  assert.equal(await redis("GET", totalKey(paper)), "1");
-  console.log("Chrome playback passed: audible frames, pause/resume, delayed start, lost credit response, one Redis increment despite repeat playback, and live updates on all three surfaces.");
+  assert.equal(await total(), "1");
+  await writeFile(failFile, "");
+  const outage = await browserTab(port, origin, source);
+  const unknownCount = `document.querySelector('a[href="/publication/${other}"]')?.closest("article").querySelector(".paper-listening-count")`;
+  await waitFor("unavailable totals on a fresh feed", () => outage(`${unknownCount}?.textContent.includes("Listening count unavailable")`));
+  assert.equal(await outage(`${unknownCount}.querySelector("span").textContent`), "—");
+  await waitFor("audio during database outage", async () => {
+    if (await outage("window.testAudioPeak?.() > 0.01")) return true;
+    if (!(await outage('Boolean(document.querySelector(".audio-player-dock"))'))) await outage.click(listen);
+    return false;
+  });
+  await waitFor("continued playback while the API fails", async () => await outage(progress) >= 4);
+  assert.equal(await total(), "1");
+  console.log("Chrome playback passed: real rendered audio, idempotent retry, persistent score and ranking, cross-tab updates, and audio during a PostgreSQL outage.");
 } finally {
   connections.forEach((ws) => ws.close());
   await Promise.all(processes.map(async (child) => {
@@ -280,5 +297,7 @@ try {
     child.kill();
     await exit;
   }));
+  await admin?.end();
+  await database?.close();
   await rm(dir, { recursive: true, force: true, maxRetries: 3 });
 }

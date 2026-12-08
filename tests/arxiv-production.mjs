@@ -58,7 +58,7 @@ try {
 
   async function start() {
     const env = { ...process.env };
-    for (const key of ["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN", "CRON_SECRET"]) delete env[key];
+    for (const key of ["DATABASE_URL_POOLED", "CRON_SECRET"]) delete env[key];
     server = spawn(process.execPath, [
       "--require", preload, join(root, "node_modules/next/dist/bin/next"), "start",
       "--hostname", "127.0.0.1", "--port", "0",

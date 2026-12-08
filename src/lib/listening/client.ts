@@ -7,7 +7,8 @@ type Result = { status: string; token?: string; image?: string; count?: number }
 type Progress = { wall: number; media: number; duration: number };
 
 const retryDelays = [250, 750];
-const heartbeatInterval = 3000;
+const firstHeartbeatInterval = 3000;
+const heartbeatInterval = 8000;
 
 export function createListeningMeter(
   documentId: string,
@@ -96,7 +97,8 @@ export function createListeningMeter(
       const nextMedia = Math.floor(media);
       if (nextWall <= reportedWall || !nextMedia) return;
       const ready = nextWall >= threshold || (duration > 0 && nextMedia >= duration * 0.8);
-      if (!ready && !finished && nextWall - reportedWall < heartbeatInterval) return;
+      const interval = reportedWall === 0 ? firstHeartbeatInterval : heartbeatInterval;
+      if (!ready && !finished && nextWall - reportedWall < interval) return;
       if (busy && token) return;
       queued = { wall: nextWall, media: nextMedia, duration };
     }

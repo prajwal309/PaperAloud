@@ -1,19 +1,21 @@
 import { normalizeListeningPaper } from "./policy";
-import { listeningConfigured, listeningRedis, listeningTotalKey } from "./store";
+import { listeningConfigured, listeningDatabase, listeningDatabaseReason, reportListeningProblem } from "./store";
 
-export async function readListeningTotals(papers: readonly string[]): Promise<Record<string, number>> {
-  if (!listeningConfigured()) return {};
+export async function readListeningTotals(papers: readonly string[]): Promise<Record<string, number> | null> {
+  if (!listeningConfigured()) {
+    reportListeningProblem("read", "database_not_configured");
+    return null;
+  }
   const ids = [...new Set(papers.map(normalizeListeningPaper).filter((id) => id !== null))];
   if (!ids.length) return {};
 
   try {
-    const values = await listeningRedis(["MGET", ...ids.map(listeningTotalKey)]);
-    if (!Array.isArray(values) || values.length !== ids.length) return {};
-    return Object.fromEntries(ids.flatMap((id, index) => {
-      const count = Number(values[index]);
-      return Number.isSafeInteger(count) && count > 0 ? [[id, count]] : [];
-    }));
-  } catch {
-    return {};
+    const { rows } = await listeningDatabase().query<{ paper: string; points: string }>(
+      "SELECT paper, points FROM paperaloud_listening.scores WHERE paper = ANY($1::text[])", [ids],
+    );
+    return Object.fromEntries(rows.map(({ paper, points }) => [paper, Number(points)]));
+  } catch (error) {
+    reportListeningProblem("read", listeningDatabaseReason(error));
+    return null;
   }
 }

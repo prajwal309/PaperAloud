@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useListeningScores } from "@/lib/listening/scores";
+import { reportScoreSyncProblem, useListeningScores } from "@/lib/listening/scores";
 import { normalizeListeningPaper } from "@/lib/listening/policy";
 
 export function ListeningCount({ paper }: { paper: string }) {
@@ -18,11 +18,14 @@ export function ListeningCount({ paper }: { paper: string }) {
           credentials: "omit",
           signal: controller.signal,
         });
-        if (!response.ok) return;
+        if (!response.ok) {
+          reportScoreSyncProblem("score_read_failed");
+          return;
+        }
         const { count } = await response.json();
         if (!controller.signal.aborted && Number.isSafeInteger(count)) setResult({ id, count });
       } catch {
-        // Counts are optional when the network or store is unavailable.
+        if (!controller.signal.aborted) reportScoreSyncProblem("score_read_failed");
       }
     };
     void refresh();
@@ -30,6 +33,8 @@ export function ListeningCount({ paper }: { paper: string }) {
   }, [id]);
 
   if (!id) return null;
-  const count = Math.max(scores[id] ?? 0, result?.id === id ? result.count : 0);
-  return <span className="text-xs text-[var(--muted)]" aria-live="polite">{count.toLocaleString()} listening points</span>;
+  const count = Math.max(scores[id] ?? -1, result?.id === id ? result.count : -1);
+  return <span className="text-xs text-[var(--muted)]" aria-live="polite">
+    {count < 0 ? "Listening count unavailable" : `${count.toLocaleString()} listening points`}
+  </span>;
 }

@@ -1,22 +1,43 @@
+import { Pool } from "pg";
+
 export function listeningConfigured() {
-  return Boolean(process.env.UPSTASH_REDIS_REST_URL?.startsWith("https://") && process.env.UPSTASH_REDIS_REST_TOKEN);
+  return /^postgres(?:ql)?:\/\//.test(process.env.DATABASE_URL_POOLED ?? "");
 }
 
-export async function listeningRedis(command: (string | number)[]): Promise<unknown> {
-  if (!listeningConfigured()) throw new Error("Listening store unavailable");
-  const response = await fetch(process.env.UPSTASH_REDIS_REST_URL!, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}`, "Content-Type": "application/json" },
-    cache: "no-store",
-    body: JSON.stringify(command.map(String)),
-    redirect: "error",
-    signal: AbortSignal.timeout(4000),
-  });
-  if (!response.ok) throw new Error("Listening store unavailable");
-  const data = await response.json();
-  if (data.error || !Object.hasOwn(data, "result")) throw new Error("Listening store command failed");
-  return data.result;
+const globalStore = globalThis as typeof globalThis & { paperAloudListeningPool?: Pool };
+
+export function listeningDatabase() {
+  if (!listeningConfigured()) throw new Error("Listening database is not configured");
+  if (!globalStore.paperAloudListeningPool) {
+    const pool = new Pool({
+      connectionString: process.env.DATABASE_URL_POOLED,
+      max: 2,
+      idleTimeoutMillis: 10_000,
+      connectionTimeoutMillis: 2000,
+      query_timeout: 4000,
+      allowExitOnIdle: true,
+    });
+    pool.on("error", () => reportListeningProblem("pool", "database_connectivity"));
+    globalStore.paperAloudListeningPool = pool;
+  }
+  return globalStore.paperAloudListeningPool;
 }
 
-export const listeningPrefix = "paperaloud:listening:v1:";
-export const listeningTotalKey = (paper: string) => `${listeningPrefix}total:${paper}`;
+const loggedAt = new Map<string, number>();
+export function reportListeningProblem(action: string, reason: string) {
+  const now = Date.now();
+  const key = `${action}:${reason}`;
+  if (now - (loggedAt.get(key) ?? -Infinity) < 30_000) return;
+  loggedAt.set(key, now);
+  console.warn("listening.rejected", { action, reason });
+}
+
+export function listeningDatabaseReason(error: unknown) {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === "42P01" || code === "42883" || code === "3F000") return "database_migration_required";
+  if (typeof code !== "string" || /^(?:08|28|53|57P0)/.test(code) ||
+      ["ETIMEDOUT", "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ECONNRESET", "EPIPE"].includes(code)) {
+    return "database_connectivity";
+  }
+  return "database_transaction_failed";
+}

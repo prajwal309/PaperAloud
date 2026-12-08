@@ -5,6 +5,7 @@ import { ChevronDown, Cloud, ExternalLink, Files, Globe, Headphones, Orbit, Sun,
 import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Publication, ResearchTopic } from "../lib/research";
 import { formatListingDate, paperDateLabel } from "../lib/listing-dates";
+import { normalizeListeningPaper } from "../lib/listening/policy";
 import { useListeningScores } from "../lib/listening/scores";
 import { listeningTotal, orderPublications, publicationDay } from "../lib/research-list-order";
 import { estimateAbstractDuration, metadataDocument } from "../lib/narration/abstract";
@@ -43,7 +44,7 @@ const filters = [
 
 export function ResearchList({ papers, listeningTotals }: {
   papers: Publication[];
-  listeningTotals: Record<string, number>;
+  listeningTotals: Record<string, number> | null;
 }) {
   useSyncExternalStore(subscribeToDurationChanges, getDurationRevision, () => 0);
   const [topic, setTopic] = useState<ResearchTopic>("All Papers");
@@ -115,6 +116,7 @@ export function ResearchList({ papers, listeningTotals }: {
 
       {visible.slice(0, limit).map((paper) => {
         const count = listeningTotal(paper, totals);
+        const hasCount = listeningTotals !== null || totals[normalizeListeningPaper(paper.arxivId) ?? ""] !== undefined;
         const isMostPlayed = paper.id === mostPlayed;
         const isExpanded = expanded === paper.id;
         return (
@@ -135,8 +137,10 @@ export function ResearchList({ papers, listeningTotals }: {
                   </h3>
                   <span className="paper-listening-count" aria-live="polite">
                     <Headphones size={16} strokeWidth={1.7} aria-hidden="true" />
-                    <span>{count.toLocaleString("en-US")}</span>
-                    <span className="sr-only"> listening points{isMostPlayed ? ", Most Played" : ""}</span>
+                    <span aria-hidden={!hasCount}>{hasCount ? count.toLocaleString("en-US") : "—"}</span>
+                    <span className="sr-only">{hasCount
+                      ? ` listening points${isMostPlayed ? ", Most Played" : ""}`
+                      : "Listening count unavailable"}</span>
                   </span>
                 </div>
                 <AuthorList authors={paper.authors} />

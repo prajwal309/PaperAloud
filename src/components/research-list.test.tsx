@@ -97,6 +97,12 @@ describe("paper listings", () => {
     expect(rows()[0].classList.contains("paper-row-most-played")).toBe(true);
   });
 
+  it("shows unknown instead of zero when the score database is unavailable", () => {
+    act(() => root.render(<ResearchList papers={papers} listeningTotals={null} />));
+    expect(rows()[0].querySelector(".paper-listening-count > span")?.textContent).toBe("—");
+    expect(rows()[0].querySelector(".paper-listening-count")?.textContent).toContain("Listening count unavailable");
+  });
+
   it("uses the server-confirmed score to reorder across a remount without another request", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
