@@ -1,27 +1,4 @@
-import { Pool } from "pg";
-
-export function listeningConfigured() {
-  return /^postgres(?:ql)?:\/\//.test(process.env.DATABASE_URL_POOLED ?? "");
-}
-
-const globalStore = globalThis as typeof globalThis & { paperAloudListeningPool?: Pool };
-
-export function listeningDatabase() {
-  if (!listeningConfigured()) throw new Error("Listening database is not configured");
-  if (!globalStore.paperAloudListeningPool) {
-    const pool = new Pool({
-      connectionString: process.env.DATABASE_URL_POOLED,
-      max: 2,
-      idleTimeoutMillis: 10_000,
-      connectionTimeoutMillis: 2000,
-      query_timeout: 4000,
-      allowExitOnIdle: true,
-    });
-    pool.on("error", () => reportListeningProblem("pool", "database_connectivity"));
-    globalStore.paperAloudListeningPool = pool;
-  }
-  return globalStore.paperAloudListeningPool;
-}
+export { postgresConfigured as listeningConfigured, postgresDatabase as listeningDatabase } from "../postgres";
 
 const loggedAt = new Map<string, number>();
 export function reportListeningProblem(action: string, reason: string) {

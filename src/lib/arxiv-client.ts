@@ -1,12 +1,8 @@
-import { unstable_cache } from "next/cache";
-
-export const ARXIV_REVALIDATE_SECONDS = 3600;
 const REQUEST_INTERVAL_MS = 3000;
 
 let tail = Promise.resolve();
 let nextRequestAt = 0;
 const retryUntil = new Map<string, number>();
-const inFlight = new Map<string, Promise<unknown>>();
 
 function retryAfterMs(header: string | null) {
   if (!header) return 0;
@@ -21,7 +17,7 @@ function userAgent() {
   return `PaperAloud/1.0 (${site}; contact: ${contact})`;
 }
 
-async function fetchArxiv<T>(url: string, accept: string, parse: (body: string) => T): Promise<T> {
+export async function fetchArxiv<T>(url: string, accept: string, parse: (body: string) => T): Promise<T> {
   const origin = new URL(url).origin;
   const request = tail.then(async () => {
     // Healthy sources can still respond while another origin asks us to pause.
@@ -60,21 +56,4 @@ async function fetchArxiv<T>(url: string, accept: string, parse: (body: string) 
   // arXiv shares the one-connection, three-second limit across its legacy APIs.
   tail = request.then(() => {}, () => {});
   return request;
-}
-
-export function cachedArxiv<T>(name: string, accept: string, parse: (body: string) => T) {
-  // The Data Cache keeps validated values across requests and deployments.
-  // Throw on errors so a failed refresh cannot replace a successful entry.
-  return unstable_cache(async (url: string) => {
-    const key = `${name}:${url}`;
-    const pending = inFlight.get(key) as Promise<T> | undefined;
-    if (pending) return pending;
-    const request = fetchArxiv(url, accept, parse);
-    inFlight.set(key, request);
-    try {
-      return await request;
-    } finally {
-      inFlight.delete(key);
-    }
-  }, ["paperaloud-arxiv-v2", name], { revalidate: ARXIV_REVALIDATE_SECONDS });
 }

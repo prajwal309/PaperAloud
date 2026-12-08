@@ -62,7 +62,7 @@ npm run test:production
 npm run start
 ```
 
-The production integration test starts an isolated copy of the build with fixture upstream responses. It checks shared caching, expiration, stale responses, and recovery without credentials.
+Set `PAPERALOUD_TEST_POSTGRES_BIN` to the directory containing `initdb` and `pg_ctl` before running `npm run test:production`. The test launches a disposable PostgreSQL database and an isolated copy of the build, and verifies cron authorization, atomic feed reads, and continuity during a simulated arXiv outage.
 
 The production build uses Next.js Webpack mode for reliable worker and WASM asset bundling. Build and test results do not replace device-specific speech benchmarking or a human review of scientific pronunciation and extracted paper text.
 
@@ -70,11 +70,26 @@ The production build uses Next.js Webpack mode for reliable worker and WASM asse
 
 PaperAloud is a Next.js, TypeScript, and React application intended for standard Vercel deployment. Speech inference runs in the user's browser; Vercel does not run inference or serve model endpoints. Speech model files are fetched directly by the browser during automatic preparation or when needed.
 
-Recent announcements come from the official Earth and Planetary Astrophysics RSS feed. Discover also includes up to 250 recent submissions from the official arXiv Atom API, with public announcement dates from RSS and the arXiv recent listing when available. These sources cover different time windows. Older entries without an authoritative announcement date display their submission date, and older direct PaperAloud links use a cached lookup by arXiv ID.
+### Research feed deployment
 
-Next.js Data Cache shares validated responses across Home, Discover, listing dates, and publication and reading pages. The 3,600-second interval is request-driven. After it elapses, the next request can serve the previous valid response while Next.js revalidates in the background. If a source fails, another source can still populate the feed, and failed responses never replace valid cached data. A cold deployment or region with no cache and no reachable arXiv source displays the existing feed-unavailable state. The Data Cache is evictable. Each server instance coalesces identical requests and spaces arXiv requests by at least three seconds. Independently cold Vercel instances can still overlap cache fills.
+1. Use the direct Prisma PostgreSQL `DATABASE_URL` to run `npm run db:migrate`. The migration adds the research schema alongside existing listening totals.
+2. With that direct URL, run `npm run db:populate-research` before deploying. It seeds a rolling batch of up to 250 Atom records plus current RSS announcements. Run `npm run db:populate-research -- --pages 4` for up to 1,000 Atom records, or `npm run db:populate-research -- --ids 2612.06968v1` to backfill a specific stored version. The commands use their process environment. For an ignored local environment file, use `npm exec -- tsx --env-file=.env.local db/populate-research.ts`. Rerunning the seed is safe.
+3. In Vercel Production, set `DATABASE_URL_POOLED` and a random `CRON_SECRET` of at least 16 characters. Keep `PAPERALOUD_LISTENING_SECRET` for the existing counter. Deploy with the Next.js preset, Node.js 22.x, `npm ci`, and `npm run build`. The production runtime uses the pooled URL and the build does not ingest papers.
+4. Check the scheduled `/api/cron/research` route in Vercel and open Home, Discover, and `/api/listing-dates`. A manual cron smoke test should send `Authorization: Bearer <CRON_SECRET>` from a private terminal. An unauthorized request receives HTTP 401. Keep secrets out of URLs and logs.
 
-Deploy with the Next.js preset, Node.js 22.x, `npm ci`, and `npm run build`. The research feed does not require `CRON_SECRET`. Listening points use PostgreSQL when configured. The only feed settings are optional `PAPERALOUD_SITE_URL` and `PAPERALOUD_ARXIV_CONTACT`, used for the arXiv User-Agent. After deployment, open Home, Discover, and `/api/listing-dates`. Check that older papers can be opened and that announcement dates and submission dates are shown separately. Upstream 403, 429, and 5xx responses appear in function logs as `arxiv.upstream.http_error`.
+Vercel invokes the job once per day at **03:00 UTC** with the Hobby plan’s hour-wide execution window. This is 10–10:59 p.m. EST or 11–11:59 p.m. EDT on the preceding local date, following arXiv’s usual 8 p.m. Eastern announcement. The job runs every day so a deferred holiday bulletin or a previous failed run can be picked up when arXiv resumes. An unchanged or failed job leaves the displayed update time intact. [arXiv announcement and holiday schedule](https://info.arxiv.org/help/availability.html) · [Vercel cron limits](https://vercel.com/docs/schedules/cron-jobs/usage-and-pricing) · [Vercel cron security](https://vercel.com/docs/schedules/cron-jobs/manage-cron-jobs)
+
+### Research feed architecture report
+
+| | Previous request-driven feed | Persistent PostgreSQL feed |
+| --- | --- | --- |
+| Freshness | RSS, the recent listing, Atom, and fallback lookups used separate hourly Next.js Data Cache entries. An early request after expiry could render stale or mixed data while revalidation ran. | Each request reads one committed snapshot. The feed timestamp changes only when a batch changes stored papers. |
+| Ingestion | Visiting pages could initiate arXiv revalidation and metadata lookups. | Daily cron fetches RSS and a rolling Atom window, with exact-version lookups for announcements outside that window. The manual seed can add authoritative listing dates and page through Atom history. |
+| Availability | An empty or evicted cache depended on upstream traffic succeeding. | An arXiv failure leaves the stored feed available. Metadata pages make no upstream fetch. Opening full text still retrieves the selected arXiv version on demand. |
+| History | Older records were limited to the current upstream windows, with on-demand lookup for direct links. | Each observed version is stored once and previous versions are retained. Stored older IDs and versions keep their direct URLs. Seed unobserved IDs explicitly. |
+| Usage | Feed requests could fan out to multiple upstream sources. | Home and Discover use one PostgreSQL statement including listening totals. A scheduled batch writes in one statement, and unchanged metadata rows are not rewritten. |
+
+Home retains a 50-paper collection. Discover sends the most recent 500 stored papers for client filtering, pagination, and sorting. Popularity remains the default and can intentionally show a highly listened-to paper ahead of a newer one. Choose Chronology to see the latest papers first. Older records remain available by their stored publication or reading URL. An Atom-only record uses the submission date where its announcement day is unknown. The shared pool is capped at two connections per server process. Daily ingestion needs at most 31 write statements in a 31-day month, plus manual backfill and normal page reads. The main usage driver is traffic, not scheduled ingestion.
 
 Paper extraction, conclusion selection, scientific text normalization, and speech generation are client-side. Cached documents, playback state, and audio remain in browser storage. Conclusion narration uses original source wording and does not download a summarization model or call an AI text-generation service. No paid inference API, Python inference server, GPU server, or additional database is required.
 
@@ -119,7 +134,7 @@ A qualifying regular playback uses about 3 SQL statements for Abstract or Conclu
 
 Home and Discover each read their complete collection in one batched query. Prisma's published Free allowance is 200,000 operations per month. An even mix at 1,000 sessions per day uses roughly 160,000 per 30 days before reads and retries. At 10,000 sessions per day the allowance would be exceeded. [Prisma Postgres billing](https://www.prisma.io/docs/postgres/faq)
 
-When the database is unavailable, counters without a known value show an unavailable state and popularity falls back to available scores and recency. Audio and browsing remain available. Vercel function logs use `listening.rejected` with sanitized reasons such as `database_not_configured`, `database_migration_required`, `database_connectivity`, `database_transaction_failed`, `secret_missing_or_short`, `trusted_ip_unavailable`, `elapsed_time`, or `already_credited`. Browser synchronization issues use `listening.sync`. No address, token, database URL, password, or hashed visitor ID is emitted. Shared IPs can share credit eligibility, and browser-generated playback estimates cannot prove a human was listening.
+When the database is unavailable, counters without a known value show an unavailable state and popularity falls back to available scores and recency. Audio already loaded in the browser remains available. Browsing requires the shared research database. Vercel function logs use `listening.rejected` with sanitized reasons such as `database_not_configured`, `database_migration_required`, `database_connectivity`, `database_transaction_failed`, `secret_missing_or_short`, `trusted_ip_unavailable`, `elapsed_time`, or `already_credited`. Browser synchronization issues use `listening.sync`. No address, token, database URL, password, or hashed visitor ID is emitted. Shared IPs can share credit eligibility, and browser-generated playback estimates cannot prove a human was listening.
 
 #### Verification
 

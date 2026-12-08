@@ -59,11 +59,13 @@ export function parseArxivRss(xml: string): RssPublication[] {
   let item: Item | undefined;
   let field: Field | undefined;
   let channelDate = "";
+  let hasChannel = false;
 
   parser.on("doctype", () => { throw new Error("arXiv RSS must not contain a DOCTYPE"); });
   parser.on("opentag", ({ local, uri }) => {
     path.push(uri ? `{${uri}}${local}` : local);
     if (path[0] !== "rss" || path[1] !== "channel") return;
+    if (path.length === 2) hasChannel = true;
     if (path.length === 3 && !uri && local === "item") item = new Map();
     if ((path.length === 3 && !uri && local === "pubDate") ||
         (path.length === 4 && item && (
@@ -92,8 +94,11 @@ export function parseArxivRss(xml: string): RssPublication[] {
   });
   parser.write(xml).close();
 
-  return items.flatMap((entry) => {
+  if (!hasChannel) throw new Error("Invalid arXiv RSS channel");
+  const papers = items.flatMap((entry) => {
     const paper = parseItem(entry, channelDate);
     return paper ? [paper] : [];
   });
+  if (items.length && !papers.length) throw new Error("Invalid arXiv RSS announcements");
+  return papers;
 }

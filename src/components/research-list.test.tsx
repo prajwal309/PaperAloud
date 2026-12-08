@@ -63,6 +63,10 @@ describe("paper listings", () => {
     expect(titles().slice(0, 3)).toEqual([tied.title, older.title, latest.title]);
     expect(rows()).toHaveLength(20);
     expect(rows()[0].classList.contains("paper-row-most-played")).toBe(true);
+    const badges = container.querySelectorAll(".paper-popularity-badge");
+    expect(badges).toHaveLength(1);
+    expect(badges[0].textContent).toBe("Most Popular");
+    expect(badges[0].nextElementSibling).toBe(rows()[0].querySelector(".paper-title-row"));
     expect(rows()[2].querySelector(".paper-listening-count")?.textContent).toContain("0");
     expect(container.querySelector(".lucide-bookmark")).toBeNull();
     for (const row of rows()) {

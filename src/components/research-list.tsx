@@ -129,6 +129,7 @@ export function ResearchList({ papers, listeningTotals }: {
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-[var(--accent)]">
                   {paper.topic}
                 </p>
+                {isMostPlayed && <span className="paper-popularity-badge">Most Popular</span>}
                 <div className="paper-title-row">
                   <h3 className="max-w-3xl font-sans text-[21px] font-medium leading-[1.28] tracking-[-0.01em] md:text-[23px]">
                     <Link href={`/publication/${encodeURIComponent(paper.id)}`} className="hover:underline">
@@ -139,7 +140,7 @@ export function ResearchList({ papers, listeningTotals }: {
                     <Headphones size={16} strokeWidth={1.7} aria-hidden="true" />
                     <span aria-hidden={!hasCount}>{hasCount ? count.toLocaleString("en-US") : "—"}</span>
                     <span className="sr-only">{hasCount
-                      ? ` listening points${isMostPlayed ? ", Most Played" : ""}`
+                      ? " listening points"
                       : "Listening count unavailable"}</span>
                   </span>
                 </div>

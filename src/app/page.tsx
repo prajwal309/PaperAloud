@@ -1,7 +1,6 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
 import { ResearchList } from "@/components/research-list";
-import { readListeningTotals } from "@/lib/listening/totals";
 import { formatFeedUpdateTime } from "@/lib/feed-update-time";
 import { fetchPublications } from "@/lib/research";
 
@@ -23,7 +22,7 @@ async function ResearchFeed() {
   try {
     feed = await fetchPublications(50);
   } catch (error) {
-    console.warn("Could not load arXiv research feed", error);
+    console.warn("research.read_failed", { code: (error as { code?: string })?.code ?? "unavailable" });
     feed = null;
   }
   if (!feed) {
@@ -32,13 +31,12 @@ async function ResearchFeed() {
         <p className="eyebrow">Research feed</p>
         <h1 className="mt-3 font-sans text-3xl">The latest research is temporarily unavailable.</h1>
         <p className="mt-3 max-w-xl text-sm leading-7 text-[var(--muted)]">
-          arXiv could not be reached. Please try again shortly.
+          The stored research feed could not be loaded. Please try again shortly.
         </p>
       </main>
     );
   }
-  const { papers, updatedAt } = feed;
-  const listeningTotals = await readListeningTotals(papers.map(({ arxivId }) => arxivId));
+  const { papers, updatedAt, listeningTotals } = feed;
   return (
     <main className="mx-auto w-full max-w-[1180px] flex-1 px-5 py-7 lg:px-8">
         <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between sm:gap-4">

@@ -25,10 +25,6 @@ const abstract = "The observations support a clear signal.";
 let database;
 let admin;
 const total = async () => (await admin.query("SELECT points FROM paperaloud_listening.scores WHERE paper=$1", [paper])).rows[0]?.points ?? "";
-const fixture = `<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><pubDate>Wed, 2 Dec 2026 00:00:00 -0500</pubDate>
-  <item><title>Newest observations</title><guid>oai:arXiv.org:${paper}v1</guid><description>${abstract}</description><dc:creator>A. Author</dc:creator></item>
-  <item><title>Earlier observations</title><guid>oai:arXiv.org:${other}v1</guid><description>Earlier abstract.</description><dc:creator>B. Author</dc:creator></item>
-</channel></rss>`;
 
 function launch(command, args, options) {
   const child = spawn(command, args, options);
@@ -114,25 +110,23 @@ try {
   database = await disposablePostgres(postgresBin);
   admin = new Pool({ connectionString: database.url });
   await admin.query("INSERT INTO paperaloud_listening.scores (paper, points) VALUES ($1, 1)", [other]);
+  const storedPapers = [[paper, "Newest observations", abstract, "2026-12-02"], [other, "Earlier observations", "Earlier abstract.", "2026-12-01"]]
+    .map(([id, title, summary, listingDate]) => ({
+      id, arxivId: id, arxivVersion: 1, title, abstract: summary, listingDate, authors: ["Test Author"],
+      absUrl: `https://arxiv.org/abs/${id}v1`, pdfUrl: `https://arxiv.org/pdf/${id}v1`, topic: "Planet Formation",
+    }));
+  await admin.query("SELECT paperaloud_research.publish($1, clock_timestamp())", [JSON.stringify(storedPapers)]);
   await writeFile(trace, "");
   const preload = join(dir, "fixture.cjs");
   await writeFile(preload, `
     const { appendFileSync, existsSync } = require("node:fs");
     const { Pool } = require(${JSON.stringify(join(root, "node_modules/pg"))});
     const sleep = require("node:timers/promises").setTimeout;
-    const original = globalThis.fetch;
     const query = Pool.prototype.query;
     let droppedStart = false;
     let droppedCredit = false;
-    globalThis.fetch = async (input, options) => {
-      const url = new URL(typeof input === "string" ? input : input.url);
-      if (url.host === "rss.arxiv.org") return new Response(${JSON.stringify(fixture)});
-      if (url.host === "arxiv.org") return new Response('<dl id="articles"><h3>Wed, 2 Dec 2026</h3><dt><a href="/abs/${paper}">paper</a></dt></dl>');
-      if (url.host === "export.arxiv.org") return new Response('<feed xmlns="http://www.w3.org/2005/Atom"></feed>');
-      return original(input, options);
-    };
     Pool.prototype.query = async function(sql, args) {
-      if (typeof sql === "string" && sql.includes("paperaloud_listening") && existsSync(${JSON.stringify(failFile)})) {
+      if (typeof sql === "string" && sql.includes("paperaloud_listening") && !sql.includes("paperaloud_research") && existsSync(${JSON.stringify(failFile)})) {
         throw Object.assign(new Error("simulated database outage"), { code: "08006" });
       }
       const result = await query.apply(this, arguments);
@@ -276,11 +270,9 @@ try {
   assert.equal(operations.filter(({ action, status }) => action === "start" && status === "started").length, 2);
   assert.equal(operations.filter(({ action, status }) => action === "heartbeat" && status === "counted").length, 2);
   assert.equal(await total(), "1");
-  await writeFile(failFile, "");
   const outage = await browserTab(port, origin, source);
-  const unknownCount = `document.querySelector('a[href="/publication/${other}"]')?.closest("article").querySelector(".paper-listening-count")`;
-  await waitFor("unavailable totals on a fresh feed", () => outage(`${unknownCount}?.textContent.includes("Listening count unavailable")`));
-  assert.equal(await outage(`${unknownCount}.querySelector("span").textContent`), "—");
+  await waitFor("feed before the simulated outage", async () => await outage(firstTitle) === "Newest observations");
+  await writeFile(failFile, "");
   await waitFor("audio during database outage", async () => {
     if (await outage("window.testAudioPeak?.() > 0.01")) return true;
     if (!(await outage('Boolean(document.querySelector(".audio-player-dock"))'))) await outage.click(listen);

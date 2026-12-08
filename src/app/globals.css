@@ -302,7 +302,34 @@ main a:hover { color: var(--deep-burgundy); }
   .audio-settings { gap: 8px; }
 }
 
-.paper-row-most-played { background: rgb(198 164 119 / 14%); }
+.paper-row.paper-row-most-played {
+  --paper-highlight-text: #722f42;
+  --paper-highlight-border: #d8bd82;
+  --ink: var(--paper-highlight-text);
+  --muted: var(--paper-highlight-text);
+  --accent: var(--paper-highlight-text);
+  background: #f5e8ce;
+  border: 1px solid var(--paper-highlight-border);
+  color: var(--paper-highlight-text);
+  padding: 16px;
+}
+.paper-row-most-played h3 a,
+.paper-row-most-played .paper-listening-count { color: var(--paper-highlight-text); }
+.paper-popularity-badge {
+  display: inline-block;
+  margin-bottom: 6px;
+  padding: 2px 7px;
+  border: 1px solid var(--paper-highlight-border);
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+@media (min-width: 48rem) {
+  .paper-row.paper-row-most-played { padding: 24px 32px; }
+}
 .paper-title-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

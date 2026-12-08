@@ -1,154 +1,92 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cp, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { disposablePostgres } from "./postgres-test.mjs";
 
+const bin = process.env.PAPERALOUD_TEST_POSTGRES_BIN;
+if (!bin) throw new Error("Set PAPERALOUD_TEST_POSTGRES_BIN for the production feed test");
 const root = resolve(import.meta.dirname, "..");
 const work = await mkdtemp(join(tmpdir(), "paperaloud-production-"));
-const cache = join(work, ".next/cache/fetch-cache");
-const callsPath = join(work, "calls");
-const statePath = join(work, "state");
-const recent = "2612.00001";
-const historical = "2611.22222";
-const xml = (title) => `<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
-  <pubDate>Wed, 2 Dec 2026 00:00:00 -0500</pubDate>
-  <item><title>${title}</title><guid>oai:arXiv.org:${recent}v1</guid>
-  <description>Recent abstract.</description><dc:creator>Recent Author</dc:creator></item>
-</channel></rss>`;
-
+const db = await disposablePostgres(bin);
+const id = "2612.00001";
+const secret = "paperaloud-fixture-cron-secret";
+const state = join(work, "state");
 let server;
+
 try {
-  for (const name of [".next", "next.config.ts", "package.json", "tsconfig.json"]) {
-    // Keep a private disk cache so expiration tests never touch the project's cache.
-    await cp(join(root, name), join(work, name), {
-      recursive: true, filter: (file) => !file.startsWith(join(root, ".next/cache")),
-    });
+  await cp(join(root, ".next"), join(work, ".next"), {
+    recursive: true, filter: file => !file.startsWith(join(root, ".next/cache")),
+  });
+  for (const name of ["node_modules", "next.config.ts", "package.json", "tsconfig.json"]) {
+    await symlink(join(root, name), join(work, name));
   }
-  await symlink(join(root, "node_modules"), join(work, "node_modules"), "junction");
-  await writeFile(callsPath, "");
-  await writeFile(statePath, JSON.stringify({ body: xml("Recent cache fixture"), status: 200 }));
   const preload = join(work, "upstream.cjs");
+  await writeFile(state, "Initial");
   await writeFile(preload, `
-    const { readFileSync, appendFileSync } = require("node:fs");
+    const { readFileSync } = require("node:fs");
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async (input, options) => {
-      const url = typeof input === "string" ? input : input.url;
-      const host = new URL(url).host;
-      const responses = {
-        "arxiv.org": ${JSON.stringify(`<dl id="articles"><h3>Fri, 27 Nov 2026</h3>
-          <dt><a href="/abs/${historical}">arXiv:${historical}</a></dt></dl>`)},
-        "export.arxiv.org": ${JSON.stringify(`<feed xmlns="http://www.w3.org/2005/Atom"><entry>
-          <id>https://arxiv.org/abs/${historical}v2</id><title>Historical cache fixture</title>
-          <summary>Historical abstract.</summary><published>2026-10-25T22:00:00Z</published>
-          <author><name>Historical Author</name></author></entry></feed>`)},
-      };
-      if (host === "rss.arxiv.org" || host in responses) {
-        appendFileSync(${JSON.stringify(callsPath)}, host + "\\n");
-        await new Promise(resolve => setTimeout(resolve, 100));
-        if (host !== "rss.arxiv.org") return new Response(responses[host]);
-        const { body, status } = JSON.parse(readFileSync(${JSON.stringify(statePath)}, "utf8"));
-        return new Response(body, { status });
-      }
-      return originalFetch(input, options);
+      const url = new URL(typeof input === "string" ? input : input.url);
+      if (!url.hostname.endsWith("arxiv.org")) return originalFetch(input, options);
+      const title = readFileSync(${JSON.stringify(state)}, "utf8");
+      if (title === "offline") return new Response("unavailable", { status: 503 });
+      if (url.hostname === "rss.arxiv.org") return new Response(\`<rss xmlns:dc="http://purl.org/dc/elements/1.1/"><channel>
+        <pubDate>Tue, 8 Dec 2026 00:00:00 -0500</pubDate>
+        <item><title>\${title}</title><guid>oai:arXiv.org:${id}v1</guid><description>Abstract.</description><dc:creator>Author</dc:creator></item>
+      </channel></rss>\`);
+      return new Response(\`<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+        <id>https://arxiv.org/abs/${id}v1</id><title>\${title}</title><summary>Abstract.</summary>
+        <published>2026-12-07T14:00:00Z</published><author><name>Author</name></author>
+      </entry></feed>\`);
     };
   `);
-
-  async function start() {
-    const env = { ...process.env };
-    for (const key of ["DATABASE_URL_POOLED", "CRON_SECRET"]) delete env[key];
-    server = spawn(process.execPath, [
-      "--require", preload, join(root, "node_modules/next/dist/bin/next"), "start",
-      "--hostname", "127.0.0.1", "--port", "0",
-    ], { cwd: work, env, stdio: ["ignore", "pipe", "pipe"] });
-    let output = "";
-    server.stdout.on("data", (chunk) => { output += chunk; });
-    server.stderr.on("data", (chunk) => { output += chunk; });
-    for (let i = 0; i < 200; i++) {
-      const url = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
-      if (url && output.includes("Ready")) return url;
-      if (server.exitCode !== null) break;
-      await sleep(50);
-    }
-    throw new Error(`Production server did not start: ${output}`);
+  server = spawn(process.execPath, ["--require", preload, join(root, "node_modules/next/dist/bin/next"), "start",
+    "--hostname", "127.0.0.1", "--port", "0"], {
+    cwd: work, env: { ...process.env, DATABASE_URL_POOLED: db.url, CRON_SECRET: secret },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  server.stdout.on("data", (chunk) => output += chunk);
+  server.stderr.on("data", (chunk) => output += chunk);
+  let origin;
+  for (let i = 0; i < 200 && !origin && server.exitCode === null; i++) {
+    origin = output.match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+    if (!origin) await sleep(50);
   }
+  assert.ok(origin, output);
 
-  async function stop() {
-    if (!server || server.exitCode !== null || server.signalCode !== null) return;
-    const closed = once(server, "exit");
-    server.kill();
-    await closed;
-  }
-
-  async function get(path) {
+  const cron = () => fetch(origin + "/api/cron/research", { headers: { Authorization: `Bearer ${secret}` } });
+  const html = async (path) => {
     const response = await fetch(origin + path);
-    assert.equal(response.status, 200, path);
+    assert.equal(response.status, 200);
     return response.text();
-  }
+  };
+  const time = (markup) => /Feed updated <time dateTime="([^"]+)"/.exec(markup)?.[1];
 
-  function updateTime(html) {
-    const timestamp = html.match(/Feed updated <time dateTime="([^"]+)">([^<]+)<\/time>/);
-    assert.ok(timestamp, "feed update time is present in server-rendered HTML");
-    assert.match(timestamp[1], /^\d{4}-\d{2}-\d{2}T.*Z$/);
-    assert.match(timestamp[2], /^\w+ \d{1,2}, \d{4}, at \d{1,2}:\d{2} [AP]M E[DS]T$/);
-    return timestamp[1];
-  }
+  assert.equal((await fetch(origin + "/api/cron/research")).status, 401);
+  assert.equal((await cron()).status, 200, output);
+  const initial = await html("/");
+  assert.match(initial, /Initial/);
+  assert.ok(time(initial));
+  assert.equal(time(await html("/discover")), time(initial));
+  assert.match(await html(`/publication/${id}v1`), /Initial/);
 
-  const countRss = async () => (await readFile(callsPath, "utf8")).split("\n").filter((host) => host === "rss.arxiv.org").length;
-  async function rssCacheFile() {
-    for (const name of await readdir(cache)) {
-      const path = join(cache, name);
-      const entry = JSON.parse(await readFile(path, "utf8"));
-      if (entry.data?.url?.includes("rss.arxiv.org") || entry.data?.body?.includes("Recent cache fixture")) return path;
-    }
-    throw new Error("RSS Data Cache entry was not written");
-  }
-
-  let origin = await start();
-  const [home, discover, dates] = await Promise.all([get("/"), get("/discover"), get("/api/listing-dates")]);
-  assert.match(home, /Recent cache fixture/);
-  const originalUpdate = updateTime(home);
-  assert.equal(updateTime(discover), originalUpdate);
-  assert.match(discover, /Historical cache fixture/);
-  assert.equal(JSON.parse(dates)[historical], "2026-11-27");
-  assert.match(await get(`/publication/${historical}`), /Historical Author/);
-  assert.equal(await countRss(), 1);
-  assert.equal(updateTime(await get("/")), originalUpdate);
-  assert.equal(await countRss(), 1);
-
-  // Restart to clear memory and age the on-disk entry past one hour.
-  await stop();
-  const expired = new Date(Date.now() - 3_601_000);
-  const file = await rssCacheFile();
-  await utimes(file, expired, expired);
-  await writeFile(statePath, JSON.stringify({ status: 429, body: "rate limited" }));
-  origin = await start();
-  assert.equal(updateTime(await get("/")), originalUpdate);
-  for (let i = 0; i < 100 && await countRss() < 2; i++) await sleep(50);
-  assert.equal(await countRss(), 2);
-  await stop();
-  assert.match(await readFile(file, "utf8"), /Recent cache fixture/);
-
-  await writeFile(statePath, JSON.stringify({ status: 200, body: xml("Revalidated cache fixture") }));
-  origin = await start();
-  assert.match(await get("/"), /Recent cache fixture/);
-  let fresh;
-  for (let i = 0; i < 100; i++) {
-    fresh = await get("/");
-    if (fresh.includes("Revalidated cache fixture")) break;
-    await sleep(50);
-  }
-  assert.match(fresh, /Revalidated cache fixture/);
-  assert.ok(updateTime(fresh) > originalUpdate);
-  assert.equal(await countRss(), 3);
-  console.log("Production feed passed: cold concurrency, shared cache, historical routes, expiration, stale-on-error, and recovery.");
+  await writeFile(state, "offline");
+  assert.equal((await cron()).status, 503);
+  assert.equal(time(await html("/")), time(initial));
+  assert.match(await html("/discover"), /Initial/);
+  assert.deepEqual(await (await fetch(origin + "/api/listing-dates")).json(), { [id]: "2026-12-08" });
+  console.log("Production feed passed: authenticated cron, shared snapshot, versioned routes, and retention during an upstream outage.");
 } finally {
   if (server && server.exitCode === null && server.signalCode === null) {
-    const closed = once(server, "exit");
+    const exit = once(server, "exit");
     server.kill();
-    await closed;
+    await exit;
   }
+  await db.close();
   await rm(work, { recursive: true, force: true });
 }
