@@ -1,19 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useListeningScores } from "@/lib/listening/scores";
 import { normalizeListeningPaper } from "@/lib/listening/policy";
 
 export function ListeningCount({ paper }: { paper: string }) {
   const id = normalizeListeningPaper(paper);
+  const scores = useListeningScores();
   const [result, setResult] = useState<{ id: string; count: number } | null>(null);
 
   useEffect(() => {
     if (!id) return;
-    let request: AbortController | undefined;
+    const controller = new AbortController();
     const refresh = async () => {
-      request?.abort();
-      const controller = new AbortController();
-      request = controller;
       try {
         const response = await fetch(`/api/listening?paper=${encodeURIComponent(id)}`, {
           credentials: "omit",
@@ -26,18 +25,11 @@ export function ListeningCount({ paper }: { paper: string }) {
         // Counts are optional when the network or store is unavailable.
       }
     };
-    const counted = (event: Event) => {
-      if ((event as CustomEvent<string>).detail === id) void refresh();
-    };
-    window.addEventListener("paperaloud:listen-counted", counted);
     void refresh();
-    return () => {
-      window.removeEventListener("paperaloud:listen-counted", counted);
-      request?.abort();
-    };
+    return () => controller.abort();
   }, [id]);
 
-  return result && result.id === id
-    ? <span className="text-xs text-[var(--muted)]" aria-live="polite">{result.count.toLocaleString()} listening points</span>
-    : null;
+  if (!id) return null;
+  const count = Math.max(scores[id] ?? 0, result?.id === id ? result.count : 0);
+  return <span className="text-xs text-[var(--muted)]" aria-live="polite">{count.toLocaleString()} listening points</span>;
 }

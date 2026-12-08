@@ -633,7 +633,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
           complete: false,
           waiters: new Set(),
           meter: document.adapter === "manual-pdf" ? null
-            : createListeningMeter(document.id, narrationMode, setListeningChallenge),
+            : createListeningMeter(document.metadata.identifier, narrationMode, setListeningChallenge),
           shortEligible: resumeIndex === 0 && resumeOffset === 0,
           playbackStarted: false,
         };
@@ -829,7 +829,7 @@ export function SpeechPlayerProvider({ children }: { children: React.ReactNode }
       const session = sessionRef.current;
       if (wantsPlaybackRef.current) pause();
       else if (session) {
-        if (position.index >= session.segments.length && !playingRef.current) startPlayback(0, 0);
+        if (progressByModeRef.current.get(session.progressKey)?.finished) startPlayback(0, 0);
         else {
           wantsPlaybackRef.current = true;
           playingRef.current = true;

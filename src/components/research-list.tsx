@@ -2,10 +2,10 @@
 
 import Link from "next/link";
 import { ChevronDown, Cloud, ExternalLink, Files, Globe, Headphones, Orbit, Sun, Telescope } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import type { Publication, ResearchTopic } from "../lib/research";
 import { formatListingDate, paperDateLabel } from "../lib/listing-dates";
-import { normalizeListeningPaper } from "../lib/listening/policy";
+import { useListeningScores } from "../lib/listening/scores";
 import { listeningTotal, orderPublications, publicationDay } from "../lib/research-list-order";
 import { estimateAbstractDuration, metadataDocument } from "../lib/narration/abstract";
 import { getCachedDuration, getDurationRevision, subscribeToDurationChanges } from "../lib/narration/duration-cache";
@@ -52,45 +52,13 @@ export function ResearchList({ papers, listeningTotals }: {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [sort, setSort] = useState<"popularity" | "chronology">("popularity");
   const [date, setDate] = useState("");
-  const [updatedTotals, setUpdatedTotals] = useState<Record<string, number>>({});
+  const updatedTotals = useListeningScores();
   const totals = useMemo(() => {
     const merged = { ...listeningTotals };
     for (const [id, count] of Object.entries(updatedTotals)) merged[id] = Math.max(count, merged[id] ?? 0);
     return merged;
   }, [listeningTotals, updatedTotals]);
   const dates = useMemo(() => [...new Set(papers.map(publicationDay).filter(Boolean))].sort().reverse(), [papers]);
-
-  useEffect(() => {
-    const ids = new Set(papers.map(({ arxivId }) => normalizeListeningPaper(arxivId)));
-    const requests = new Map<string, AbortController>();
-    async function refresh(event: Event) {
-      const id = normalizeListeningPaper((event as CustomEvent<string>).detail);
-      if (!id || !ids.has(id)) return;
-      requests.get(id)?.abort();
-      const controller = new AbortController();
-      requests.set(id, controller);
-      try {
-        const response = await fetch(`/api/listening?paper=${encodeURIComponent(id)}`, {
-          credentials: "omit",
-          signal: controller.signal,
-        });
-        if (!response.ok) return;
-        const { count } = await response.json();
-        if (!controller.signal.aborted && Number.isSafeInteger(count) && count >= 0) {
-          setUpdatedTotals((current) => ({ ...current, [id]: Math.max(count, current[id] ?? 0) }));
-        }
-      } catch {
-        // A failed refresh leaves the last displayed total in place.
-      } finally {
-        if (requests.get(id) === controller) requests.delete(id);
-      }
-    }
-    window.addEventListener("paperaloud:listen-counted", refresh);
-    return () => {
-      window.removeEventListener("paperaloud:listen-counted", refresh);
-      requests.forEach((request) => request.abort());
-    };
-  }, [papers]);
 
   const { ordered: visible, mostPlayed } = useMemo(() => {
     const normalized = query.trim().toLowerCase();

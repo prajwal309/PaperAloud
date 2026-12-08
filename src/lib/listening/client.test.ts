@@ -48,3 +48,42 @@ it("keeps a suspicious session uncredited while the listener skips the challenge
   meter.finish();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it("sends a fixed snapshot while steady audio advances and retries an unchanged heartbeat", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const requests: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    requests.push(body);
+    if (body.action === "start") {
+      await new Promise((resolve) => setTimeout(resolve, 1800));
+      return Response.json({ status: "started", token: "test-token" });
+    }
+    if (requests.length === 2) return Response.json({ status: "unavailable" }, { status: 503 });
+    return Response.json({ status: "pending" });
+  }));
+  const meter = createListeningMeter("2601.00002", "abstract", vi.fn())!;
+  void meter.start();
+  for (let frame = 0; frame < 30; frame++) {
+    await vi.advanceTimersByTimeAsync(200);
+    meter.rendered(200, 200, 20);
+  }
+  expect(requests[1]).toMatchObject({ action: "heartbeat", sequence: 1, wall: 3000, media: 3000 });
+  expect(requests[2]).toEqual(requests[1]);
+});
+
+it("stops retrying after three attempts and does not retry a rate-limit response", async () => {
+  vi.useFakeTimers();
+  const failed = vi.fn().mockRejectedValue(new Error("connection lost"));
+  vi.stubGlobal("fetch", failed);
+  const attempt = createListeningMeter("2601.00002", "abstract", vi.fn())!.start();
+  await vi.advanceTimersByTimeAsync(2000);
+  await attempt;
+  expect(failed).toHaveBeenCalledTimes(3);
+  expect(new Set(failed.mock.calls.map(([, options]) => options.body)).size).toBe(1);
+
+  const limited = vi.fn().mockResolvedValue(Response.json({ status: "limited" }, { status: 429 }));
+  vi.stubGlobal("fetch", limited);
+  await createListeningMeter("2601.00002", "abstract", vi.fn())!.start();
+  expect(limited).toHaveBeenCalledTimes(1);
+});

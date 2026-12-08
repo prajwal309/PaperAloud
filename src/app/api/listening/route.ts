@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { makeListeningChallenge, verifyListeningChallenge } from "../../../lib/listening/challenge";
 import { equalMac, listeningIdentity, listeningMac } from "../../../lib/listening/identity";
 import { listeningModes, normalizeListeningPaper } from "../../../lib/listening/policy";
@@ -54,7 +54,7 @@ async function transact(operation: string, visitor: string, paper: string, mode:
   ];
   const result = await listeningRedis(["EVAL", listeningTransaction, keys.length, ...keys, operation, id, ...args]);
   if (!Array.isArray(result) || typeof result[0] !== "string") throw new Error("Invalid listening transaction result");
-  return result[0];
+  return { outcome: result[0], reason: typeof result[1] === "string" ? result[1] : undefined, value: result[2] };
 }
 
 export async function GET(request: Request) {
@@ -70,47 +70,79 @@ export async function GET(request: Request) {
   }
 }
 
+// Aggregate rejection reasons only. Never attach request bodies, tokens,
+// visitor identifiers, network addresses, Redis keys, or exception messages.
+const loggedAt = new Map<string, number>();
+
+function reportRejection(action: string, reason: string) {
+  const now = Date.now();
+  const key = `${action}:${reason}`;
+  if (now - (loggedAt.get(key) ?? 0) < 30_000) return;
+  loggedAt.set(key, now);
+  console.warn("listening.rejected", { action, reason });
+}
+
+function reject(action: string, reason: string, outcome: string, code: number) {
+  reportRejection(action, reason);
+  return status(outcome, code);
+}
+
 export async function POST(request: Request) {
   const secret = process.env.PAPERALOUD_LISTENING_SECRET;
-  if (!secret || secret.length < 32 || !listeningConfigured()) return status("unavailable", 503);
+  if (!secret || secret.length < 32) return reject("setup", "secret_missing_or_short", "unavailable", 503);
+  if (!listeningConfigured()) return reject("setup", "redis_not_configured", "unavailable", 503);
   const visitor = listeningIdentity(request, secret);
-  if (!visitor) return status("unavailable", 503);
+  if (!visitor) return reject("setup", "trusted_ip_unavailable", "unavailable", 503);
   const body = await bodyOf(request);
   const paper = normalizeListeningPaper(body?.paper);
   const mode = modeOf(body?.mode);
-  if (!body || !paper || !mode) return status("invalid", 400);
+  const action = body?.action;
+  if (!body || !paper || !mode || (action !== "start" && action !== "heartbeat" && action !== "cancel")) {
+    return reject("request", "invalid_body", "invalid", 400);
+  }
 
   try {
-    if (body.action === "start") {
+    if (action === "start") {
       const challenge = verifyListeningChallenge(secret, visitor, body.challengeToken, body.answer);
-      const id = randomBytes(16).toString("hex");
-      const outcome = await transact("start", visitor, paper, mode, id,
+      const requestId = body.requestId;
+      if (requestId !== undefined && (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/.test(requestId))) {
+        return reject(action, "invalid_request_id", "invalid", 400);
+      }
+      const id = requestId
+        ? createHmac("sha256", secret).update(`start:${visitor}:${paper}:${mode}:${requestId}`).digest("hex").slice(0, 32)
+        : randomBytes(16).toString("hex");
+      const { outcome, reason, value } = await transact(action, visitor, paper, mode, id,
         [challenge ? 1 : 0, challenge?.correct ? 1 : 0], challenge?.id);
+      if (reason) reportRejection(action, reason);
       if (outcome === "challenge") return json({ status: outcome, ...makeListeningChallenge(secret, visitor) }, 429);
+      if (outcome === "duplicate") return json({ status: outcome, count: Number(value) });
       if (outcome !== "started") return status(outcome, outcome === "limited" ? 429 : 200);
-      const payload = `${id}.${Date.now() + 900_000}`;
+      const payload = `${id}.${value}`;
       const signature = listeningMac(secret, "session", `${visitor}:${paper}:${mode}:${payload}`);
       return json({ status: "started", token: `${payload}.${signature}` });
     }
 
-    if (body.action !== "heartbeat" && body.action !== "cancel") return status("invalid", 400);
     const match = typeof body.token === "string" && /^([a-f0-9]{32})\.(\d{13})\.([A-Za-z0-9_-]{43})$/.exec(body.token);
-    if (!match || Number(match[2]) <= Date.now()) return status("expired", 403);
+    if (!match || Number(match[2]) <= Date.now()) return reject(action, "token_missing_or_expired", "expired", 403);
     const expected = listeningMac(secret, "session", `${visitor}:${paper}:${mode}:${match[1]}.${match[2]}`);
-    if (!equalMac(match[3], expected)) return status("invalid", 403);
-    if (body.action === "cancel") return status(await transact("cancel", visitor, paper, mode, match[1], []));
+    if (!equalMac(match[3], expected)) return reject(action, "token_signature", "invalid", 403);
+    if (action === "cancel") return status((await transact(action, visitor, paper, mode, match[1], [match[2]])).outcome);
 
     const { sequence, wall, media, duration = 0 } = body;
     if (!isInteger(sequence, 1, 1000) || !isInteger(wall, 1, 900_000) ||
-      !isInteger(media, 1, 1_800_000) || !isInteger(duration, 0, 60_000)) return status("invalid", 400);
+      !isInteger(media, 1, 1_800_000) || !isInteger(duration, 0, 60_000)) {
+      return reject(action, "invalid_progress_fields", "invalid", 400);
+    }
     const { milliseconds, weight } = listeningModes[mode];
-    const outcome = await transact("heartbeat", visitor, paper, mode, match[1],
-      [sequence, wall, media, duration, milliseconds, weight]);
+    const { outcome, reason, value } = await transact(action, visitor, paper, mode, match[1],
+      [match[2], sequence, wall, media, duration, milliseconds, weight]);
+    if (reason) reportRejection(action, reason);
+    if (outcome === "counted" || outcome === "duplicate") return json({ status: outcome, count: Number(value) });
     if (outcome === "unavailable") return status(outcome, 503);
     const code = outcome === "limited" ? 429 : ["invalid", "expired", "replay"].includes(outcome) ? 409 : 200;
     return status(outcome, code);
   } catch {
-    return status("unavailable", 503);
+    return reject(action, "redis_request_failed", "unavailable", 503);
   }
 }
 

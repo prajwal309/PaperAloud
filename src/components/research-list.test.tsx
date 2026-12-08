@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Publication } from "../lib/research";
 import { ResearchList } from "./research-list";
+import { publishListeningScore } from "../lib/listening/scores";
 
 vi.mock("next/link", () => ({
   default: ({ children, href }: { children: React.ReactNode; href: string }) => <a href={href}>{children}</a>,
@@ -96,14 +97,19 @@ describe("paper listings", () => {
     expect(rows()[0].classList.contains("paper-row-most-played")).toBe(true);
   });
 
-  it("refreshes the credited paper and reorders the list with the server total", async () => {
-    const fetch = vi.fn().mockResolvedValue(Response.json({ count: 8 }));
+  it("uses the server-confirmed score to reorder across a remount without another request", () => {
+    const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     render();
-    await act(async () => { window.dispatchEvent(new CustomEvent("paperaloud:listen-counted", { detail: older.id })); });
-    expect(fetch).toHaveBeenCalledWith(`/api/listening?paper=${older.id}`, expect.objectContaining({ credentials: "omit" }));
+    act(() => publishListeningScore(older.id, 8));
+    act(() => publishListeningScore(older.id, 6));
+    expect(fetch).not.toHaveBeenCalled();
     expect(titles()[0]).toBe(older.title);
     expect(rows()[0].classList.contains("paper-row-most-played")).toBe(true);
     expect(rows()[0].querySelector(".paper-listening-count")?.textContent).toContain("8");
+    act(() => root.unmount());
+    root = createRoot(container);
+    render();
+    expect(titles()[0]).toBe(older.title);
   });
 });

@@ -13,7 +13,7 @@ const secret = "test-only-listening-secret-with-32-bytes";
 const ip = "192.0.2.1";
 const paper = "2601.00001";
 const run = promisify(execFile);
-type ApiResult = { status: string; token: string; image?: string };
+type ApiResult = { status: string; token: string; image?: string; count?: number };
 
 function request(body: object, address = ip) {
   return new Request("https://paperaloud.test/api/listening", {
@@ -40,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 it("canonicalizes versioned arXiv IDs, including legacy IDs", () => {
@@ -69,6 +70,15 @@ it("rejects fabricated or expired tokens before contacting Redis", async () => {
   expect((await post({ action: "heartbeat", token: fake })).status).toBe("invalid");
   expect((await post({ action: "heartbeat", token: expired })).status).toBe("expired");
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("reports missing configuration without logging network addresses or secrets", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.stubEnv("PAPERALOUD_LISTENING_SECRET", undefined);
+  expect((await post({ action: "start" })).status).toBe("unavailable");
+  expect(warn).toHaveBeenCalledExactlyOnceWith("listening.rejected", {
+    action: "setup", reason: "secret_missing_or_short",
+  });
 });
 
 it("reports an unavailable store without exposing details", async () => {
@@ -140,7 +150,8 @@ describe.skipIf(!redisBin)("listening transactions on a disposable Redis instanc
     ]);
     expect(results.map(({ status }) => status).sort()).toEqual(["counted", "duplicate"]);
     expect((await start()).status).toBe("duplicate");
-    expect((await beat(tabs[0].token, 10_000)).status).toBe("expired");
+    const credited = tabs[results.findIndex(({ status }) => status === "counted")];
+    expect((await beat(credited.token, 10_000)).status).toBe("replay");
     expect(await total()).toBe("1");
     expect(await redis("PTTL", `${scope}dedup:${paper}:abstract`)).toBeGreaterThan(86_390_000);
     expect(await redis("PTTL", listeningTotalKey(paper))).toBe(-1);
@@ -190,10 +201,40 @@ describe.skipIf(!redisBin)("listening transactions on a disposable Redis instanc
     await backdate(current.token, 3000);
     expect((await beat(current.token, 3000, { sequence: 2 })).status).toBe("replay");
     expect((await beat(current.token, 3000)).status).toBe("pending");
-    expect((await beat(current.token, 3000)).status).toBe("replay");
-    await backdate(current.token, 30_000, 21_000);
+    expect((await beat(current.token, 3000, { media: 2999 })).status).toBe("replay");
+    await backdate(current.token, 70_000, 61_000);
     expect((await beat(current.token, 6000, { sequence: 2 })).status).toBe("expired");
     expect(await total()).toBeNull();
+  });
+
+  it("retries session creation and the exact committed heartbeat without adding points again", async () => {
+    const requestId = "cc1f138c-fa88-4ae1-bbcd-f6f0cfade81d";
+    const original = await start({ requestId });
+    expect(await start({ requestId })).toEqual(original);
+    expect(await redis("ZCARD", `${scope}active`)).toBe(1);
+    await backdate(original.token, 4000);
+    expect((await beat(original.token, 3000)).status).toBe("pending");
+    expect((await beat(original.token, 3000)).status).toBe("pending");
+    await backdate(original.token, 10_100, 100);
+    const credit = { sequence: 2, media: 17_000 };
+    expect(await beat(original.token, 10_000, credit)).toEqual({ status: "counted", count: 1 });
+    expect(await beat(original.token, 10_000, credit)).toEqual({ status: "counted", count: 1 });
+    expect((await start({ requestId })).count).toBe(1);
+    expect(await total()).toBe("1");
+  });
+
+  it("tolerates compressed arrivals, long pauses, and supported playback speeds", async () => {
+    const result = await start();
+    await backdate(result.token, 4000);
+    expect((await beat(result.token, 3000, { media: 1500 })).status).toBe("pending");
+    await backdate(result.token, 35_000, 31_000);
+    expect((await beat(result.token, 6000, { sequence: 2, media: 7500 })).status).toBe("pending");
+    await backdate(result.token, 36_000, 100);
+    const credit = { sequence: 3, media: 11_500 };
+    expect(await beat(result.token, 10_000, credit)).toEqual({ status: "counted", count: 1 });
+    expect(await beat(result.token, 10_000, credit)).toEqual({ status: "counted", count: 1 });
+    expect((await beat(result.token, 10_000, { ...credit, media: 11_501 })).status).toBe("replay");
+    expect(await total()).toBe("1");
   });
 
   it("requires at least 80% for a declared short duration", async () => {

@@ -1,16 +1,22 @@
 import type { NarrationMode } from "@/lib/narration/types";
-import { listeningModes, normalizeListeningPaper, shortObservationMs } from "./policy";
+import { listeningModes, listeningIdleMs, normalizeListeningPaper, shortObservationMs } from "./policy";
+import { publishListeningScore } from "./scores";
 
 export type ListeningChallenge = { token: string; image: string };
-type Result = { status: string; token?: string; image?: string };
+type Result = { status: string; token?: string; image?: string; count?: number };
+type Progress = { wall: number; media: number; duration: number };
+
+const retryDelays = [250, 750];
+const heartbeatInterval = 3000;
 
 export function createListeningMeter(
   documentId: string,
   mode: NarrationMode,
   showChallenge: (challenge: ListeningChallenge | null) => void,
 ) {
-  const paper = normalizeListeningPaper(documentId);
-  if (!paper) return null;
+  const normalizedPaper = normalizeListeningPaper(documentId);
+  if (!normalizedPaper) return null;
+  const paper: string = normalizedPaper;
   const threshold = listeningModes[mode].milliseconds;
   let token: string | undefined;
   let openedAt = 0;
@@ -21,34 +27,50 @@ export function createListeningMeter(
   let media = 0;
   let duration = 0;
   let reportedWall = 0;
+  let queued: Progress | undefined;
   let busy = false;
   let done = false;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  async function send(payload: object): Promise<Result> {
-    try {
-      const response = await fetch("/api/listening", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "omit",
-        cache: "no-store",
-        body: JSON.stringify({ paper, mode, ...payload }),
-        signal: AbortSignal.timeout(5500),
-      });
-      return await response.json();
-    } catch {
-      return { status: "unavailable" };
+  async function send(payload: object, retries = true): Promise<Result> {
+    const body = JSON.stringify({ paper, mode, ...payload });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await fetch("/api/listening", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "omit",
+          cache: "no-store",
+          body,
+          signal: AbortSignal.timeout(5500),
+        });
+        if (response.status < 500 && response.status !== 408) return await response.json();
+      } catch {
+        // Retry the identical payload after a transport or decoding failure.
+      }
+      if (!retries || done || attempt >= retryDelays.length) return { status: "unavailable" };
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+      if (done) return { status: "unavailable" };
+    }
+  }
+
+  function updateScore(result: Result) {
+    if ((result.status === "counted" || result.status === "duplicate") && typeof result.count === "number") {
+      publishListeningScore(paper, result.count);
     }
   }
 
   async function start(answer?: string) {
     if (busy || done || token || (challenge && answer === undefined)) return;
     busy = true;
-    const result = await send({ action: "start", challengeToken: challenge?.token, answer });
+    const result = await send({
+      action: "start", requestId: crypto.randomUUID(), challengeToken: challenge?.token, answer,
+    });
     busy = false;
+    updateScore(result);
     if (done) {
-      if (result.status === "started") void send({ action: "cancel", token: result.token });
+      if (result.status === "started") void send({ action: "cancel", token: result.token }, false);
       return;
     }
     if (result.status === "challenge" && result.token && result.image) {
@@ -68,18 +90,25 @@ export function createListeningMeter(
   }
 
   async function flush() {
-    if (busy || done || !token) return;
-    const nextWall = Math.floor(wall);
-    const nextMedia = Math.floor(media);
-    if (nextWall <= reportedWall || !nextMedia) return;
-    const ready = nextWall >= threshold || (duration > 0 && nextMedia >= duration * 0.8);
-    if (!ready && !finished && nextWall - reportedWall < 3000) return;
+    if (done) return;
+    if (!queued) {
+      const nextWall = Math.floor(wall);
+      const nextMedia = Math.floor(media);
+      if (nextWall <= reportedWall || !nextMedia) return;
+      const ready = nextWall >= threshold || (duration > 0 && nextMedia >= duration * 0.8);
+      if (!ready && !finished && nextWall - reportedWall < heartbeatInterval) return;
+      if (busy && token) return;
+      queued = { wall: nextWall, media: nextMedia, duration };
+    }
+    if (busy || !token || timer) return;
 
-    // Allow for the start request's transit time, including very short clips.
-    const observation = duration > 0 ? Math.max(nextWall, shortObservationMs) : nextWall;
+    // Freeze the snapshot while waiting. Rendered audio keeps advancing during
+    // this delay, so using the latest samples here can postpone a beat forever.
+    const snapshot = queued;
+    const observation = snapshot.duration > 0 ? Math.max(snapshot.wall, shortObservationMs) : snapshot.wall;
     const wait = observation - (performance.now() - openedAt);
     if (wait > 0) {
-      if (!timer) timer = setTimeout(() => {
+      timer = setTimeout(() => {
         timer = undefined;
         void flush();
       }, wait + 20);
@@ -88,17 +117,16 @@ export function createListeningMeter(
 
     busy = true;
     lastReportAt = performance.now();
-    const result = await send({
-      action: "heartbeat", token, sequence: ++sequence, wall: nextWall, media: nextMedia, duration,
-    });
+    const result = await send({ action: "heartbeat", token, sequence: ++sequence, ...snapshot });
     busy = false;
+    updateScore(result);
     if (done) return;
     if (result.status !== "pending") {
       done = true;
-      if (result.status === "counted") window.dispatchEvent(new CustomEvent("paperaloud:listen-counted", { detail: paper }));
       return;
     }
-    reportedWall = nextWall;
+    reportedWall = snapshot.wall;
+    queued = undefined;
     void flush();
   }
 
@@ -106,9 +134,12 @@ export function createListeningMeter(
     start,
     rendered(wallMs: number, mediaMs: number, actualDuration: number) {
       if (done || challenge) return;
-      if (!busy && token && performance.now() - lastReportAt >= 19_000) {
-        void send({ action: "cancel", token });
+      if (!busy && token && performance.now() - lastReportAt >= listeningIdleMs - 2000) {
+        void send({ action: "cancel", token }, false);
         token = undefined;
+        clearTimeout(timer);
+        timer = undefined;
+        queued = undefined;
         sequence = wall = media = reportedWall = 0;
         void start();
       }
@@ -126,10 +157,11 @@ export function createListeningMeter(
     cancel() {
       done = true;
       clearTimeout(timer);
-      if (token) void send({ action: "cancel", token });
+      if (token) void send({ action: "cancel", token }, false);
     },
     answer(answer: string) {
       if (!challenge || busy || done) return;
+      queued = undefined;
       wall = media = duration = 0;
       void start(answer);
     },

@@ -1,4 +1,5 @@
 export const shortObservationMs = 3000;
+export const listeningIdleMs = 60_000;
 
 export const listeningModes = {
   abstract: { weight: 1, milliseconds: 10_000 },
