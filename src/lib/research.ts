@@ -1,82 +1,104 @@
 import { cache } from "react";
-import { connection } from "next/server";
-import { articleId } from "./arxiv-rss";
-import type { ListingDates } from "./listing-dates";
-import { postgresDatabase } from "./postgres";
-import type { Publication } from "./publication";
+import { cachedArxiv } from "./arxiv-cache";
+import { parseArxivAtom } from "./arxiv-atom";
+import { articleId, parseArxivRss } from "./arxiv-rss";
+import { parseRecentListing, type ListingDates } from "./listing-dates";
+
+import { classifyTopic, type Publication } from "./publication";
 
 export { classifyTopic } from "./publication";
 export type { Publication, ResearchTopic } from "./publication";
 
-type PaperRow = {
-  metadata: Publication;
-  announcement_date: string | null;
-  submitted_at: Date | null;
-};
+const RSS_URL = "https://rss.arxiv.org/rss/astro-ph.EP";
+const LISTING_URL = "https://arxiv.org/list/astro-ph.EP/recent?show=500";
+const ATOM_URL = "https://export.arxiv.org/api/query";
+const HISTORY_URL = `${ATOM_URL}?search_query=cat%3Aastro-ph.EP&max_results=250&sortBy=submittedDate&sortOrder=descending`;
 
-function publication(row: PaperRow): Publication {
-  return {
-    ...row.metadata,
-    listingDate: row.announcement_date ?? undefined,
-    submitted: row.submitted_at?.toISOString(),
-  };
+const readRss = cachedArxiv("recent-rss", "application/rss+xml", (xml) => {
+  const papers = parseArxivRss(xml);
+  if (!papers.length) throw new Error("No arXiv announcements");
+  return { papers, updatedAt: new Date().toISOString() };
+});
+const readListing = cachedArxiv("listing-dates", "text/html", parseRecentListing);
+const readHistory = cachedArxiv("history", "application/atom+xml", (xml) => {
+  const papers = parseArxivAtom(xml);
+  if (!papers.length) throw new Error("No historical arXiv papers");
+  return { papers, updatedAt: new Date().toISOString() };
+});
+const lookupPaper = cachedArxiv("paper", "application/atom+xml", parseArxivAtom);
+const readMissingAnnouncements = cachedArxiv("missing-announcements", "application/atom+xml", (xml) => {
+  const papers = parseArxivAtom(xml);
+  if (!papers.length) throw new Error("No additional arXiv announcements");
+  return { papers, updatedAt: new Date().toISOString() };
+});
+
+function withTopic(paper: Omit<Publication, "topic">): Publication {
+  return { ...paper, topic: classifyTopic(paper.title, paper.abstract) };
 }
 
-// Limit the initial catalog payload while retaining older papers and revisions
-// for their permanent publication and reading URLs.
-const discoverLimit = 500;
+const readAnnouncements = cache(async () => {
+  const [rss, listing] = await Promise.allSettled([readRss(RSS_URL), readListing(LISTING_URL)]);
+  const recent = rss.status === "fulfilled" ? rss.value : undefined;
+  const dates: ListingDates = listing.status === "fulfilled" ? { ...listing.value } : {};
+  for (const paper of recent?.papers ?? []) {
+    if (!dates[paper.arxivId] || paper.listingDate > dates[paper.arxivId]) dates[paper.arxivId] = paper.listingDate;
+  }
+  return { recent, dates };
+});
 
-export async function fetchPublications(maxResults = discoverLimit) {
-  await connection();
-  const { rows } = await postgresDatabase().query<PaperRow & { updated_at: Date; points: string | null }>(`
-    SELECT recent.metadata, recent.announcement_date::text, recent.submitted_at,
-      state.updated_at, score.points
-    FROM paperaloud_research.feed_state AS state
-    CROSS JOIN (
-      SELECT * FROM (
-        SELECT DISTINCT ON (arxiv_id) arxiv_id, metadata, announcement_date, submitted_at
-        FROM paperaloud_research.versions
-        ORDER BY arxiv_id DESC, version DESC
-      ) AS latest
-      ORDER BY coalesce(announcement_date, (submitted_at AT TIME ZONE 'UTC')::date) DESC NULLS LAST,
-        submitted_at DESC NULLS LAST, arxiv_id DESC
-      LIMIT $1
-    ) AS recent
-    LEFT JOIN paperaloud_listening.scores AS score ON score.paper = recent.arxiv_id
-    WHERE state.singleton AND state.updated_at IS NOT NULL
-    ORDER BY coalesce(recent.announcement_date, (recent.submitted_at AT TIME ZONE 'UTC')::date) DESC NULLS LAST,
-      recent.submitted_at DESC NULLS LAST, recent.arxiv_id DESC
-  `, [maxResults]);
-  if (!rows.length) throw new Error("Research feed has no stored publications");
-  return {
-    papers: rows.map(publication),
-    updatedAt: rows[0].updated_at.toISOString(),
-    listeningTotals: Object.fromEntries(rows.flatMap(({ metadata, points }) =>
-      points === null ? [] : [[metadata.arxivId, Number(points)]],
-    )),
-  };
-}
+const readFeed = cache(async () => {
+  const [{ recent, dates }, history] = await Promise.all([
+    readAnnouncements(), readHistory(HISTORY_URL).catch(() => undefined),
+  ]);
+  const byId = new Map(history?.papers.map((paper) => [paper.arxivId, paper]));
+  for (const paper of recent?.papers ?? []) {
+    const prior = byId.get(paper.arxivId);
+    const metadata = prior && (prior.arxivVersion ?? 0) > (paper.arxivVersion ?? 0) ? prior : paper;
+    byId.set(paper.arxivId, { ...prior, ...metadata, announceType: paper.announceType, announcedAt: paper.announcedAt });
+  }
+
+  // Replacements and cross-lists can have old submission dates outside the category query.
+  const missing = Object.keys(dates).filter((id) => !byId.has(id)).slice(0, 250).sort();
+  let additionalUpdatedAt: string | undefined;
+  if (missing.length) {
+    const params = new URLSearchParams({ id_list: missing.join(","), max_results: String(missing.length) });
+    const batch = await readMissingAnnouncements(`${ATOM_URL}?${params}`).catch(() => undefined);
+    for (const paper of batch?.papers ?? []) byId.set(paper.arxivId, paper);
+    additionalUpdatedAt = batch?.updatedAt;
+  }
+
+  // Preserve announcement order within a date. Older Atom-only entries retain submission order.
+  const order = [...new Set([...(recent?.papers.map((paper) => paper.arxivId) ?? []), ...Object.keys(dates), ...byId.keys()])];
+  const papers = order.flatMap((id) => {
+    const paper = byId.get(id);
+    return paper ? [withTopic({ ...paper, listingDate: dates[id] })] : [];
+  }).sort((a, b) => (b.listingDate ?? b.submitted ?? "").slice(0, 10)
+    .localeCompare((a.listingDate ?? a.submitted ?? "").slice(0, 10)));
+
+  return { papers, dates, updatedAt: recent?.updatedAt ?? history?.updatedAt ?? additionalUpdatedAt };
+});
 
 export async function fetchListingDates(): Promise<ListingDates> {
-  const { rows } = await postgresDatabase().query<{ arxiv_id: string; listing_date: string }>(`
-    SELECT arxiv_id, max(announcement_date)::text AS listing_date
-    FROM paperaloud_research.versions
-    WHERE announcement_date IS NOT NULL GROUP BY arxiv_id
-  `);
-  return Object.fromEntries(rows.map(({ arxiv_id, listing_date }) => [arxiv_id, listing_date]));
+  const { dates } = await readAnnouncements();
+  if (!Object.keys(dates).length) throw new Error("arXiv listing dates are unavailable");
+  return dates;
+}
+
+export async function fetchPublications(maxResults = 500) {
+  const { papers, updatedAt } = await readFeed();
+  if (!updatedAt || !papers.length) throw new Error("arXiv research feed is unavailable");
+  return { papers: papers.slice(0, maxResults), updatedAt };
 }
 
 export const fetchPublication = cache(async (requestedId: string): Promise<Publication | null> => {
   const match = articleId(requestedId);
   if (!match || match[0] !== requestedId) return null;
   const [, id, version] = match;
-  if (version && (!Number.isSafeInteger(Number(version)) || Number(version) > 2147483647)) return null;
-  await connection();
-  const { rows: [paper] } = await postgresDatabase().query<PaperRow>(`
-    SELECT metadata, announcement_date::text, submitted_at
-    FROM paperaloud_research.versions
-    WHERE arxiv_id = $1 AND ($2::integer IS NULL OR version = $2)
-    ORDER BY version DESC LIMIT 1
-  `, [id.toLowerCase(), version ?? null]);
-  return paper ? publication(paper) : null;
+  const { papers, dates } = await readFeed();
+  const paper = papers.find((entry) => entry.arxivId === id && (!version || entry.arxivVersion === Number(version)));
+  if (paper) return paper;
+
+  const results = await lookupPaper(`${ATOM_URL}?id_list=${encodeURIComponent(requestedId)}&max_results=1`);
+  const result = results.find((entry) => entry.arxivId === id && (!version || entry.arxivVersion === Number(version)));
+  return result ? withTopic({ ...result, listingDate: dates[id] }) : null;
 });

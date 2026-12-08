@@ -16,7 +16,7 @@ export default function PrivacyPage() {
         </section>
         <section>
           <h2 className="mb-2 font-sans text-sm font-semibold uppercase tracking-[0.08em] text-[var(--ink)]">Research metadata</h2>
-          <p>Publication metadata is retrieved from arXiv by a scheduled job and stored in PostgreSQL. PaperAloud does not add advertising trackers or analytics.</p>
+          <p>Publication metadata is retrieved from arXiv and cached with hourly revalidation. PaperAloud does not add advertising trackers or analytics.</p>
         </section>
       </div>
     </main>
